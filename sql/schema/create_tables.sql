@@ -19,7 +19,7 @@
 -- ============================================================================
 
 CREATE TABLE dbo.DimAccount (
-    SK_AccountID   NUMERIC(11,0) NOT NULL PRIMARY KEY,
+    SK_AccountID   NUMERIC(11,0) IDENTITY(1,1) NOT NULL PRIMARY KEY,
     AccountID      NUMERIC(11,0) NOT NULL,
     SK_BrokerID    NUMERIC(11,0) NOT NULL,
     SK_CustomerID  NUMERIC(11,0) NOT NULL,
@@ -33,7 +33,7 @@ CREATE TABLE dbo.DimAccount (
 );
 
 CREATE TABLE dbo.DimBroker (
-    SK_BrokerID    NUMERIC(11,0) NOT NULL PRIMARY KEY,
+    SK_BrokerID    NUMERIC(11,0) IDENTITY(1,1) NOT NULL PRIMARY KEY,
     BrokerID       NUMERIC(11,0) NOT NULL,
     ManagerID      NUMERIC(11,0) NULL,
     FirstName      CHAR(50)      NOT NULL,
@@ -49,7 +49,7 @@ CREATE TABLE dbo.DimBroker (
 );
 
 CREATE TABLE dbo.DimCompany (
-    SK_CompanyID   NUMERIC(11,0) NOT NULL PRIMARY KEY,
+    SK_CompanyID   NUMERIC(11,0) IDENTITY(1,1) NOT NULL PRIMARY KEY,
     CompanyID      NUMERIC(11,0) NOT NULL,
     Status         CHAR(10)      NOT NULL,
     Name           CHAR(60)      NOT NULL,
@@ -72,7 +72,7 @@ CREATE TABLE dbo.DimCompany (
 );
 
 CREATE TABLE dbo.DimCustomer (
-    SK_CustomerID       NUMERIC(11,0) NOT NULL PRIMARY KEY,
+    SK_CustomerID       NUMERIC(11,0) IDENTITY(1,1) NOT NULL PRIMARY KEY,
     CustomerID          NUMERIC(11,0) NOT NULL,
     TaxID               CHAR(20)      NOT NULL,
     Status              CHAR(10)      NOT NULL,
@@ -129,7 +129,7 @@ CREATE TABLE dbo.DimDate (
 );
 
 CREATE TABLE dbo.DimSecurity (
-    SK_SecurityID        NUMERIC(11,0) NOT NULL PRIMARY KEY,
+    SK_SecurityID        NUMERIC(11,0) IDENTITY(1,1) NOT NULL PRIMARY KEY,
     Symbol               CHAR(15)      NOT NULL,
     Issue                CHAR(6)       NOT NULL,
     Status               CHAR(10)      NOT NULL,
