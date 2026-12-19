@@ -1,0 +1,30 @@
+name: tpcdi
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: tpcdi_sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+    ports:
+      - "1434:1433"
+    volumes:
+      - mssql_data:/var/opt/mssql
+      - ./data:/data
+      - ./scripts:/scripts
+      - ./sql:/sql
+      - ./benchmark_results:/benchmark_results
+
+  generator:
+    image: eclipse-temurin:8-jdk
+    profiles:
+      - generator
+    volumes:
+      - ./tools/digen:/tools:ro
+      - ./data:/data
+    working_dir: /tmp
+
+volumes:
+  mssql_data:

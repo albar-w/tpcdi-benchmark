@@ -1,0 +1,57 @@
+CREATE TABLE DimDate (
+    SK_DateID BIGINT NOT NULL PRIMARY KEY,
+    DateValue DATE NOT NULL,
+    DateDesc CHAR(20) NOT NULL,
+    CalendarYearID INT NOT NULL,
+    CalendarYearDesc CHAR(20) NOT NULL,
+    CalendarQtrID INT NOT NULL,
+    CalendarQtrDesc CHAR(20) NOT NULL,
+    CalendarMonthID INT NOT NULL,
+    CalendarMonthDesc CHAR(20) NOT NULL,
+    CalendarWeekID INT NOT NULL,
+    CalendarWeekDesc CHAR(20) NOT NULL,
+    DayOfWeekNum TINYINT NOT NULL,
+    DayOfWeekDesc CHAR(10) NOT NULL,
+    FiscalYearID INT NOT NULL,
+    FiscalYearDesc CHAR(20) NOT NULL,
+    FiscalQtrID INT NOT NULL,
+    FiscalQtrDesc CHAR(20) NOT NULL,
+    HolidayFlag BIT
+);
+
+CREATE TABLE DimTime (
+    SK_TimeID BIGINT NOT NULL PRIMARY KEY,
+    TimeValue TIME(0) NOT NULL,
+    HourID TINYINT NOT NULL,
+    HourDesc CHAR(20) NOT NULL,
+    MinuteID TINYINT NOT NULL,
+    MinuteDesc CHAR(20) NOT NULL,
+    SecondID TINYINT NOT NULL,
+    SecondDesc CHAR(20) NOT NULL,
+    MarketHoursFlag BIT,
+    OfficeHoursFlag BIT
+);
+
+CREATE TABLE Industry (
+    IN_ID CHAR(2) NOT NULL PRIMARY KEY,
+    IN_NAME CHAR(50) NOT NULL,
+    IN_SC_ID CHAR(4) NOT NULL
+);
+
+CREATE TABLE StatusType (
+    ST_ID CHAR(4) NOT NULL PRIMARY KEY,
+    ST_NAME CHAR(10) NOT NULL
+);
+
+CREATE TABLE TaxRate (
+    TX_ID CHAR(4) NOT NULL PRIMARY KEY,
+    TX_NAME CHAR(50) NOT NULL,
+    TX_RATE DECIMAL(6,5) NOT NULL
+);
+
+CREATE TABLE TradeType (
+    TT_ID CHAR(3) NOT NULL PRIMARY KEY,
+    TT_NAME CHAR(12) NOT NULL,
+    TT_IS_SELL BIT NOT NULL,
+    TT_IS_MRKT BIT NOT NULL
+);
