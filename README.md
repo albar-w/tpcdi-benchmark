@@ -1,43 +1,27 @@
+# TPC-DI on SQL Server
 
-## Prerequisites
+This project implements the [TPC-DI 1.1.0](https://www.tpc.org/tpc_documents_current_versions/pdf/tpc-di_v1.1.0.pdf) data integration benchmark on SQL Server. DIGen produces a historical batch and two incremental batches per scale factor. Bash runs the pipeline; T-SQL handles staging and warehouse loads. Warehouse transformations are still under development.
 
-- Docker Desktop
-- Git Bash or a compatible Bash environment
-- Official TPC-DI DIGen toolkit
+## Run locally
 
-Place the complete DIGen toolkit in `tools/digen/`.
-
-## Getting Started
-
-Clone the repository:
+You need Docker with Compose, Bash (WSL or Git Bash on Windows), and the DIGen toolkit in `tools/digen/`.
 
 ```bash
-git clone https://github.com/albar-w/tpcdi-benchmark.git
-cd tpcdi-benchmark
+bash run.sh 3 --etl
 ```
 
-Initialize the benchmark environment using the default scale factor of 3:
+This starts SQL Server, generates or reuses `data/sf3/`, and runs all three batches on `tpcdi_03`. Use scale factors **3, 5, 10, and 20** for comparison. **Batch 1 rebuilds the warehouse**; later batches replace staging without resetting the warehouse. Timing and row counts go to `benchmark_results/`. Runs marked `stub` are not benchmark results.
+
+To rerun one batch using an existing dataset and database:
 
 ```bash
-bash run.sh
+bash scripts/run_etl.sh 3 data/sf3 2
 ```
 
-Alternatively, specify a custom scale factor:
+Run earlier batches before testing incrementals. SQL Server is available at `localhost,1434` with `sa` and the password from `.env` (or `MSSQL_SA_PASSWORD`). Stop it with `docker compose down`.
 
-```bash
-bash run.sh 10
-```
+## Work on a table
 
-The initialization script starts SQL Server, verifies database connectivity, generates or reuses source data, and creates the target database.
-
-## Stop the Environment
-
-```bash
-docker compose down
-```
-
-Generated source data and database storage are preserved between executions.
-
-## Implementation Status
-
-The initialization pipeline is available. Warehouse transformations, incremental loading, auditing, and performance evaluation are under development.
+- Edit your table's files in [sql/historical/](sql/historical/) for Batch 1 and [sql/incremental/](sql/incremental/) for both Batches 2 and 3. The runner executes tables in dependency order.
+- Find the target columns in [sql/schema/](sql/schema/) and the input columns in [sql/staging/](sql/staging/). Incremental steps work from the current batch's staging plus existing warehouse data.
+- Read `SESSION_CONTEXT(N'BatchID')` or `SESSION_CONTEXT(N'BatchDate')` for batch metadata. Report rows written once with `dbo.sp_ReportRowCount` and use `dbo.sp_LogMessage` for alerts. The runner commits each batch; table scripts should not commit independently. Remove `-- ETL STUB` when the step is implemented.

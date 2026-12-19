@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Requires a running Compose SQL Server and data/sf3 from DIGen.
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+
+database="tpcdi_test_${BASHPID}_${RANDOM}"
+report="benchmark_results/${database}_batch1.csv"
+bash scripts/sqlcmd.sh -Q "CREATE DATABASE [$database]"
+cleanup() {
+    bash scripts/sqlcmd.sh -d master -Q "DROP DATABASE [$database]"
+    rm -f -- "$report" "benchmark_results/${database}_batch3.csv"
+}
+trap cleanup EXIT
+
+bash scripts/run_etl.sh 3 data/sf3 1 "$database"
+bash scripts/sqlcmd.sh -d "$database" <<'SQL'
+SET NOCOUNT ON;
+SET QUOTED_IDENTIFIER ON;
+IF NOT EXISTS (SELECT 1 FROM dbo.stg_Trade WHERE CDC_FLAG IS NULL AND CDC_DSN IS NULL)
+    THROW 50100, 'Historical trades did not stage without CDC fields.', 1;
+IF NOT EXISTS (SELECT 1 FROM dbo.stg_Prospect WHERE Employer='Toys "R" Us')
+    THROW 50101, 'CSV quoting was not preserved.', 1;
+IF NOT EXISTS (SELECT 1 FROM dbo.stg_FINWIRE_CMP)
+    OR NOT EXISTS (SELECT 1 FROM dbo.stg_FINWIRE_SEC)
+    OR NOT EXISTS (SELECT 1 FROM dbo.stg_FINWIRE_FIN)
+    THROW 50102, 'FINWIRE records were not split into all three layouts.', 1;
+EXEC dbo.sp_LogMessage @MessageText='incremental preservation check', @MessageType='Status', @BatchID=1;
+SQL
+
+diff -u \
+    <(awk -F'"' '/<TPCDI:Action / { print ++ordinal "," $2 "," $4 }' data/sf3/Batch1/CustomerMgmt.xml) \
+    <(bash scripts/sqlcmd.sh -d "$database" -h -1 -W -Q "
+        SET NOCOUNT ON;
+        SELECT CONCAT(ActionOrdinal, ',', ActionType, ',', CONVERT(varchar(19), ActionTS, 126))
+        FROM dbo.stg_CustomerMgmt ORDER BY ActionOrdinal;")
+
+awk -F, '
+    $3 == "table" && $4 == "DimTrade" { trade = NR }
+    $3 == "table" && $4 == "FactHoldings" { holdings = NR }
+    $3 == "staging" && $6 > 0 { staged = 1 }
+    END { if (!(staged && trade && trade < holdings)) exit 1 }
+' "$report"
+
+bash scripts/run_etl.sh 3 data/sf3 3 "$database"
+bash scripts/sqlcmd.sh -d "$database" <<'SQL'
+IF EXISTS (SELECT 1 FROM dbo.stg_CustomerMgmt) OR EXISTS (SELECT 1 FROM dbo.stg_FINWIRE_CMP)
+    THROW 50103, 'Historical staging leaked into the incremental batch.', 1;
+IF NOT EXISTS (SELECT 1 FROM dbo.stg_Trade WHERE CDC_FLAG IS NOT NULL AND CDC_DSN IS NOT NULL)
+    THROW 50104, 'Incremental trades did not retain CDC fields.', 1;
+IF NOT EXISTS (SELECT 1 FROM dbo.DImessages WHERE BatchID=1 AND MessageText='incremental preservation check')
+    THROW 50105, 'Incremental run lost previously committed warehouse data.', 1;
+SQL

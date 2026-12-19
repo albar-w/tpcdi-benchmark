@@ -3,9 +3,11 @@ export MSYS_NO_PATHCONV=1
 set -e
 
 SCALE=${1:-3}
+MODE=${2:-}
 
-if [[ ! "$SCALE" =~ ^[1-9][0-9]*$ ]] || (( SCALE < 3 )); then
-    echo "Usage: ./run.sh [scale factor >= 3]" >&2
+if [[ ! "$SCALE" =~ ^[1-9][0-9]{0,9}$ || ( -n "$MODE" && "$MODE" != "--etl" ) ]] ||
+    (( SCALE < 3 || SCALE > 2147483647 || $# > 2 )); then
+    echo "Usage: ./run.sh [scale factor >= 3] [--etl]" >&2
     exit 1
 fi
 
@@ -31,8 +33,7 @@ echo "Waiting for SQL Server..."
 SQL_READY=false
 
 for ((i=1; i<=30; i++)); do
-    if docker compose exec -T sqlserver bash -c \
-        'SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -l 3 -Q "SELECT 1"' \
+    if bash scripts/sqlcmd.sh -l 3 -Q "SELECT 1" \
         >/dev/null 2>&1; then
         SQL_READY=true
         break
@@ -118,15 +119,15 @@ fi
 
 echo "Creating database: $DATABASE"
 
-docker compose exec -T sqlserver bash -c \
-    'export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"; exec /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b "$@"' \
-    _ -d master -Q "IF DB_ID(N'$DATABASE') IS NULL CREATE DATABASE [$DATABASE]"
+bash scripts/sqlcmd.sh -d master -Q "IF DB_ID(N'$DATABASE') IS NULL CREATE DATABASE [$DATABASE]"
+
+if [[ "$MODE" == "--etl" ]]; then
+    exec bash scripts/run_etl.sh "$SCALE" "$DATA_DIR"
+fi
 
 echo "Creating warehouse schema..."
 
-docker compose exec -T sqlserver bash -c \
-    'export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"; exec /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b "$@"' \
-    _ -d "$DATABASE" -i /sql/schema/create_tables.sql
+bash scripts/sqlcmd.sh -d "$DATABASE" -i /sql/schema/create_tables.sql
 
 echo "Warehouse schema created successfully."
 
