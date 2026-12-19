@@ -3,13 +3,11 @@
 !.env.example
 
 data/
-tools/
 benchmark_results/
 logs/
 
 *.log
 *.tmp
-*.jar
 
 __pycache__/
 *.pyc
