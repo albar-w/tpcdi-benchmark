@@ -61,4 +61,6 @@ LEFT JOIN dbo.DimDate AS d
     ON m.MarketDate = d.DateValue;
 
 -- Step 4: Execute shared calculations
+:r /sql/common/FactMarketHistory_prepare.sql
+:r /sql/common/FactMarketHistory_rolling_historical.sql
 :r /sql/common/FactMarketHistory_calculations.sql

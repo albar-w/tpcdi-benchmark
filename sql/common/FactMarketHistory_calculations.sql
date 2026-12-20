@@ -1,29 +1,11 @@
--- Shared FactMarketHistory calculations
--- Used by historical and incremental transformations
+CREATE UNIQUE CLUSTERED INDEX IX_MarketRolling
+ON #MarketRolling (Symbol, MarketDate);
 
-DECLARE @SourceCount BIGINT;
-DECLARE @RowCount BIGINT;
+CREATE NONCLUSTERED INDEX IX_MarketHigh
+ON #MarketPrices (Symbol, DayHigh, MarketDate);
 
-SELECT @SourceCount = COUNT_BIG(*)
-FROM #MarketInput;
-
--- Step 1: Validate dimension lookups
-IF EXISTS (
-    SELECT 1
-    FROM #MarketResolved
-    WHERE SK_SecurityID IS NULL
-       OR SK_CompanyID IS NULL
-       OR CompanyID IS NULL
-       OR SK_DateID IS NULL
-)
-    THROW 50010, 'Missing FactMarketHistory dimension reference.', 1;
-
-IF (SELECT COUNT_BIG(*) FROM #MarketResolved) <> @SourceCount
-    THROW 50011, 'Ambiguous FactMarketHistory dimension reference.', 1;
-
--- Index price history for rolling range lookups
-CREATE UNIQUE CLUSTERED INDEX IX_MarketPrices
-ON #MarketPrices (Symbol, MarketDate);
+CREATE NONCLUSTERED INDEX IX_MarketLow
+ON #MarketPrices (Symbol, DayLow, MarketDate);
 
 -- Step 2: Identify required company-quarter combinations
 ;WITH RequiredQuarters AS (
@@ -126,32 +108,34 @@ LEFT JOIN #QuarterEarnings AS e
     ON m.CompanyID = e.CompanyID
     AND m.MarketQuarter = e.MarketQuarter
 
--- Find the highest price within the preceding year
+JOIN #MarketRolling AS r
+    ON m.Symbol = r.Symbol
+    AND m.MarketDate = r.MarketDate
+
+-- Find the earliest date of the rolling maximum
 CROSS APPLY (
     SELECT TOP (1)
         p.DayHigh,
         p.MarketDate
     FROM #MarketPrices AS p
     WHERE p.Symbol = m.Symbol
+      AND p.DayHigh = r.FiftyTwoWeekHigh
       AND p.MarketDate > DATEADD(YEAR, -1, m.MarketDate)
       AND p.MarketDate <= m.MarketDate
-    ORDER BY
-        p.DayHigh DESC,
-        p.MarketDate ASC
+    ORDER BY p.MarketDate ASC
 ) AS hi
 
--- Find the lowest price within the preceding year
+-- Find the earliest date of the rolling minimum
 CROSS APPLY (
     SELECT TOP (1)
         p.DayLow,
         p.MarketDate
     FROM #MarketPrices AS p
     WHERE p.Symbol = m.Symbol
+      AND p.DayLow = r.FiftyTwoWeekLow
       AND p.MarketDate > DATEADD(YEAR, -1, m.MarketDate)
       AND p.MarketDate <= m.MarketDate
-    ORDER BY
-        p.DayLow ASC,
-        p.MarketDate ASC
+    ORDER BY p.MarketDate ASC
 ) AS lo
 
 -- Resolve dates corresponding to rolling extrema
@@ -193,6 +177,7 @@ JOIN #QuarterEarnings AS e
 WHERE e.EarningsCount = 0;
 
 -- Step 7: Clean up
+DROP TABLE #MarketRolling;
 DROP TABLE #QuarterEarnings;
 DROP TABLE #MarketResolved;
 DROP TABLE #MarketPrices;
