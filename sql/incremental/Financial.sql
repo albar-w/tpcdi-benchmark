@@ -1,2 +1,2 @@
--- DIGen provides FINWIRE in Batch1 only.
+--  No incremental changes to Financial.
 EXEC dbo.sp_ReportRowCount 0;
