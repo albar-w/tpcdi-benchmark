@@ -324,3 +324,8 @@ CREATE INDEX IX_DimBroker_AsOf ON dbo.DimBroker (BrokerID, EffectiveDate, EndDat
 CREATE INDEX IX_DimCompany_AsOf ON dbo.DimCompany (CompanyID, EffectiveDate, EndDate);
 CREATE INDEX IX_DimCustomer_AsOf ON dbo.DimCustomer (CustomerID, EffectiveDate, EndDate);
 CREATE INDEX IX_DimSecurity_AsOf ON dbo.DimSecurity (Symbol, EffectiveDate, EndDate);
+CREATE INDEX IX_DimDate_DateValue ON dbo.DimDate (DateValue) INCLUDE (SK_DateID);
+CREATE INDEX IX_DimTime_TimeValue ON dbo.DimTime (TimeValue) INCLUDE (SK_TimeID);
+CREATE INDEX IX_DimTrade_TradeID ON dbo.DimTrade (TradeID) INCLUDE (SK_CustomerID, SK_AccountID, SK_SecurityID, SK_CompanyID, SK_CloseDateID, SK_CloseTimeID, TradePrice);
+CREATE INDEX IX_FactCashBalances_AccountDate ON dbo.FactCashBalances (SK_AccountID, SK_DateID) INCLUDE (Cash);
+CREATE INDEX IX_FactWatches_CustomerSecurity ON dbo.FactWatches (SK_CustomerID, SK_SecurityID, SK_DateID_DateRemoved);
