@@ -55,6 +55,10 @@ emit_load() {
         printf "EXEC #LoadCustomerMgmt N'%s';\n" "$server_path"
         return
     fi
+    if [[ "$table" == '#Finwire' ]]; then
+    printf "EXEC #LoadFinwire N'%s';\n" "$server_path"
+    return
+    fi
     IFS= read -r line < "$path" || [[ -z "$line" ]] || {
         echo "ERROR: Missing line ending in $path" >&2
         return 1
@@ -68,6 +72,7 @@ emit_load() {
 }
 
 emit_staging() {
+    local LC_ALL=C
     local table path cdc_suffix=''
     emit_load BatchDate.txt stg_BatchDate
     emit_load Prospect.csv stg_Prospect csv
@@ -107,7 +112,7 @@ SET NOCOUNT ON;
 SET XACT_ABORT ON;
 SET QUOTED_IDENTIFIER ON;
 GO
-:r /sql/staging/load.sql
+:r /sql/staging/init.sql
 :r /sql/benchmark.sql
 EXEC #StartMetric 'run';
 GO
@@ -133,6 +138,7 @@ EXEC #FinishMetric 'reset';
 GO
 SQL
     fi
+    echo ':r /sql/staging/load.sql'
 
     for batch in "${batches[@]}"; do
         directory=incremental
