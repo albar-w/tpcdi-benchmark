@@ -55,20 +55,25 @@ CREATE TABLE dbo.stg_FINWIRE_CMP (
     PTS varchar(15), RecType varchar(3), CompanyName varchar(60), CIK varchar(10),
     Status varchar(4), IndustryID varchar(2), SPrating varchar(4), FoundingDate varchar(8),
     AddrLine1 varchar(80), AddrLine2 varchar(80), PostalCode varchar(12), City varchar(25),
-    StateProvince varchar(20), Country varchar(24), CEOname varchar(46), Description varchar(150)
+    StateProvince varchar(20), Country varchar(24), CEOname varchar(46), Description varchar(150),
+    SourceSequence bigint NOT NULL
 );
+
 CREATE TABLE dbo.stg_FINWIRE_SEC (
     PTS varchar(15), RecType varchar(3), Symbol varchar(15), IssueType varchar(6),
     Status varchar(4), Name varchar(70), ExID varchar(6), ShOut varchar(13),
     FirstTradeDate varchar(8), FirstTradeExchg varchar(8), Dividend varchar(12),
-    CoNameOrCIK varchar(60)
+    CoNameOrCIK varchar(60),
+    SourceSequence bigint NOT NULL
 );
+
 CREATE TABLE dbo.stg_FINWIRE_FIN (
     PTS varchar(15), RecType varchar(3), [Year] varchar(4), Quarter varchar(1),
     QtrStartDate varchar(8), PostingDate varchar(8), Revenue varchar(17), Earnings varchar(17),
     EPS varchar(12), DilutedEPS varchar(12), Margin varchar(12), Inventory varchar(17),
     Assets varchar(17), Liabilities varchar(17), ShOut varchar(13), DilutedShOut varchar(13),
-    CoNameOrCIK varchar(60)
+    CoNameOrCIK varchar(60),
+    SourceSequence bigint NOT NULL
 );
 CREATE TABLE dbo.stg_DailyMarket (
     CDC_FLAG varchar(1), CDC_DSN varchar(20), DM_DATE varchar(10), DM_S_SYMB varchar(15),
