@@ -52,7 +52,12 @@ JOIN dbo.DimDate AS d
     ON f.SK_DateID = d.SK_DateID
 WHERE f.BatchID < @BatchID
   AND d.DateValue > DATEADD(YEAR, -1, @MinDate)
-  AND d.DateValue <= @MaxDate;
+  AND d.DateValue <= @MaxDate
+  AND EXISTS (
+      SELECT 1
+      FROM #MarketInput AS m
+      WHERE m.Symbol = s.Symbol
+  );
 
 -- Step 3: Resolve current dimension versions
 SELECT
@@ -89,4 +94,6 @@ LEFT JOIN dbo.DimDate AS d
     ON m.MarketDate = d.DateValue;
 
 -- Step 4: Execute shared calculations
+:r /sql/common/FactMarketHistory_prepare.sql
+:r /sql/common/FactMarketHistory_rolling_incremental.sql
 :r /sql/common/FactMarketHistory_calculations.sql
