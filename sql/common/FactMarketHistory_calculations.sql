@@ -25,6 +25,105 @@ IF (SELECT COUNT_BIG(*) FROM #MarketResolved) <> @SourceCount
 CREATE UNIQUE CLUSTERED INDEX IX_MarketPrices
 ON #MarketPrices (Symbol, MarketDate);
 
+-- Suppress expected NULL aggregate warnings for non-trading days
+SET ANSI_WARNINGS OFF;
+
+-- Generate a continuous calendar for each security
+;WITH SymbolBounds AS (
+    SELECT
+        Symbol,
+        MIN(MarketDate) AS FirstDate,
+        MAX(MarketDate) AS LastDate
+    FROM #MarketPrices
+    GROUP BY Symbol
+),
+
+CalendarPrices AS (
+    SELECT
+        b.Symbol,
+        d.DateValue AS MarketDate,
+        p.MarketDate AS TradingDate,
+        p.DayHigh,
+        p.DayLow
+    FROM SymbolBounds AS b
+
+    JOIN dbo.DimDate AS d
+        ON d.DateValue BETWEEN b.FirstDate AND b.LastDate
+
+    LEFT JOIN #MarketPrices AS p
+        ON p.Symbol = b.Symbol
+        AND p.MarketDate = d.DateValue
+),
+
+RollingPrices AS (
+    SELECT
+        Symbol,
+        MarketDate,
+        TradingDate,
+
+        MAX(DayHigh) OVER (
+            PARTITION BY Symbol
+            ORDER BY MarketDate
+            ROWS BETWEEN 364 PRECEDING AND CURRENT ROW
+        ) AS High365,
+
+        MIN(DayLow) OVER (
+            PARTITION BY Symbol
+            ORDER BY MarketDate
+            ROWS BETWEEN 364 PRECEDING AND CURRENT ROW
+        ) AS Low365,
+
+        MAX(DayHigh) OVER (
+            PARTITION BY Symbol
+            ORDER BY MarketDate
+            ROWS BETWEEN 365 PRECEDING AND CURRENT ROW
+        ) AS High366,
+
+        MIN(DayLow) OVER (
+            PARTITION BY Symbol
+            ORDER BY MarketDate
+            ROWS BETWEEN 365 PRECEDING AND CURRENT ROW
+        ) AS Low366
+
+    FROM CalendarPrices
+)
+
+SELECT
+    Symbol,
+    MarketDate,
+
+    CASE
+        WHEN DATEDIFF(
+            DAY, DATEADD(YEAR, -1, MarketDate), MarketDate
+        ) = 366
+        THEN High366
+        ELSE High365
+    END AS FiftyTwoWeekHigh,
+
+    CASE
+        WHEN DATEDIFF(
+            DAY, DATEADD(YEAR, -1, MarketDate), MarketDate
+        ) = 366
+        THEN Low366
+        ELSE Low365
+    END AS FiftyTwoWeekLow
+
+INTO #MarketRolling
+
+FROM RollingPrices
+WHERE TradingDate IS NOT NULL;
+
+SET ANSI_WARNINGS ON;
+
+CREATE UNIQUE CLUSTERED INDEX IX_MarketRolling
+ON #MarketRolling (Symbol, MarketDate);
+
+CREATE NONCLUSTERED INDEX IX_MarketHigh
+ON #MarketPrices (Symbol, DayHigh, MarketDate);
+
+CREATE NONCLUSTERED INDEX IX_MarketLow
+ON #MarketPrices (Symbol, DayLow, MarketDate);
+
 -- Step 2: Identify required company-quarter combinations
 ;WITH RequiredQuarters AS (
     SELECT DISTINCT
@@ -126,32 +225,34 @@ LEFT JOIN #QuarterEarnings AS e
     ON m.CompanyID = e.CompanyID
     AND m.MarketQuarter = e.MarketQuarter
 
--- Find the highest price within the preceding year
+JOIN #MarketRolling AS r
+    ON m.Symbol = r.Symbol
+    AND m.MarketDate = r.MarketDate
+
+-- Find the earliest date of the rolling maximum
 CROSS APPLY (
     SELECT TOP (1)
         p.DayHigh,
         p.MarketDate
     FROM #MarketPrices AS p
     WHERE p.Symbol = m.Symbol
+      AND p.DayHigh = r.FiftyTwoWeekHigh
       AND p.MarketDate > DATEADD(YEAR, -1, m.MarketDate)
       AND p.MarketDate <= m.MarketDate
-    ORDER BY
-        p.DayHigh DESC,
-        p.MarketDate ASC
+    ORDER BY p.MarketDate ASC
 ) AS hi
 
--- Find the lowest price within the preceding year
+-- Find the earliest date of the rolling minimum
 CROSS APPLY (
     SELECT TOP (1)
         p.DayLow,
         p.MarketDate
     FROM #MarketPrices AS p
     WHERE p.Symbol = m.Symbol
+      AND p.DayLow = r.FiftyTwoWeekLow
       AND p.MarketDate > DATEADD(YEAR, -1, m.MarketDate)
       AND p.MarketDate <= m.MarketDate
-    ORDER BY
-        p.DayLow ASC,
-        p.MarketDate ASC
+    ORDER BY p.MarketDate ASC
 ) AS lo
 
 -- Resolve dates corresponding to rolling extrema
@@ -193,6 +294,7 @@ JOIN #QuarterEarnings AS e
 WHERE e.EarningsCount = 0;
 
 -- Step 7: Clean up
+DROP TABLE #MarketRolling;
 DROP TABLE #QuarterEarnings;
 DROP TABLE #MarketResolved;
 DROP TABLE #MarketPrices;
