@@ -431,7 +431,7 @@ SELECT
     WHEN UPPER(ct.GenderRaw) IN ('M', 'F') THEN UPPER(ct.GenderRaw)
     ELSE 'U' -- Anything that is not M or F is set to U
   END AS Gender,
-  TRY_CAST(ct.TierRaw AS NUMERIC(1,0)) TierRaw AS Tier,
+  TRY_CAST(ct.TierRaw AS NUMERIC(1,0)) AS Tier,
   TRY_CAST(ct.DOBRaw AS DATE) AS DOB,
   ct.AddressLine1,
   ct.AddressLine2,
@@ -493,7 +493,7 @@ LEFT JOIN dbo.Prospect AS p
     AND UPPER(p.FirstName) = UPPER(ct.FirstName)
     AND UPPER(p.AddressLine1) = UPPER(ct.AddressLine1)
     AND UPPER(COALESCE(p.AddressLine2, '')) = UPPER(COALESCE(ct.AddressLine2, ''))
-    AND UPPER(p.PostalCode) = UPPER(ct.PostalCode);
+    AND UPPER(p.PostalCode) = UPPER(ct.ZipCode);
 
 SET @RowCount = @@ROWCOUNT;
 
