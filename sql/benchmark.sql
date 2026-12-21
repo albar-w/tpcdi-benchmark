@@ -25,8 +25,11 @@ BEGIN
         SET @rows = CONVERT(bigint, SESSION_CONTEXT(N'RowsWritten'));
         IF @rows IS NULL
         BEGIN
-            DECLARE @error nvarchar(2048) = N'Missing row count for ' + @TableName;
-            THROW 50002, @error, 1;
+            IF @TableName <> N'ProspectIsCustomerUpd' -- This only updates some rows, breaking a circular dependency.
+            BEGIN
+                DECLARE @error nvarchar(2048) = N'Missing row count for ' + @TableName;
+                THROW 50002, @error, 1;
+            END;
         END;
         EXEC sys.sp_set_session_context @key=N'RowsWritten', @value=NULL;
     END;

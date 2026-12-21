@@ -30,9 +30,9 @@ fi
 server_dir="/data${data_dir#"$data_root"}"
 
 waves=(
-    "DimDate DimTime StatusType TaxRate TradeType Industry"
+    "DimDate DimTime StatusType TaxRate TradeType Industry Prospect"
     "DimBroker DimCustomer DimCompany"
-    "DimAccount DimSecurity Financial Prospect"
+    "DimAccount DimSecurity Financial ProspectIsCustomerUpd"
     "FactMarketHistory DimTrade FactCashBalances FactWatches"
     "FactHoldings"
     "Audit DImessages"
@@ -121,7 +121,10 @@ SQL
         echo "EXEC #StartMetric 'reset'; BEGIN TRANSACTION;"
         for wave in "${waves[@]}"; do
             for table in $wave; do
-                printf 'DROP TABLE IF EXISTS dbo.%s;\n' "$table"
+                # This exception only exists because we need to break the circular dependency.
+                if [[ "$table" != "ProspectIsCustomerUpd" ]]; then
+                    printf 'DROP TABLE IF EXISTS dbo.%s;\n' "$table"
+                fi
             done
         done
         cat <<'SQL'

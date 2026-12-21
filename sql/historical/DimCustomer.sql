@@ -484,16 +484,16 @@ SELECT
   COALESCE(ct.NextEffectiveDate, CAST('9999-12-31' AS DATE)) AS EndDate -- So that current rows (NULL) get '9999-12-31'
 FROM customer_from_to_periods ct
 LEFT JOIN dbo.TaxRate AS nat
-    ON nat.TX_ID = ct.NatTaxID
+  ON nat.TX_ID = ct.NatTaxID
 LEFT JOIN dbo.TaxRate AS lcl
-    ON lcl.TX_ID = ct.LclTaxID
+  ON lcl.TX_ID = ct.LclTaxID
 LEFT JOIN dbo.Prospect AS p
-    ON  ct.NextEffectiveDate IS NULL
-    AND UPPER(p.LastName) = UPPER(ct.LastName)
-    AND UPPER(p.FirstName) = UPPER(ct.FirstName)
-    AND UPPER(p.AddressLine1) = UPPER(ct.AddressLine1)
-    AND UPPER(COALESCE(p.AddressLine2, '')) = UPPER(COALESCE(ct.AddressLine2, ''))
-    AND UPPER(p.PostalCode) = UPPER(ct.ZipCode);
+  ON ct.NextEffectiveDate IS NULL
+  AND UPPER(p.LastName) = UPPER(ct.LastName)
+  AND UPPER(p.FirstName) = UPPER(ct.FirstName)
+  AND UPPER(p.AddressLine1) = UPPER(ct.AddressLine1)
+  AND UPPER(COALESCE(p.AddressLine2, '')) = UPPER(COALESCE(ct.AddressLine2, ''))
+  AND UPPER(p.PostalCode) = UPPER(ct.ZipCode);
 
 SET @RowCount = @@ROWCOUNT;
 
