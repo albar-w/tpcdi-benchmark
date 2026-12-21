@@ -327,7 +327,7 @@ WITH col_upd_propagation_trackers AS (
       OVER (PARTITION BY CustomerID ORDER BY ActionTS, ActionOrdinal
         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS tracker_LclTaxID
   FROM #CustomerActions
-), propagate_fwd_through_empy_upd_and_attach_inv_day_rn AS (
+), propagate_fwd_through_empty_upd_and_attach_inv_day_rn AS (
   SELECT
     ActionOrdinal,
     ActionType,
@@ -374,7 +374,7 @@ WITH col_upd_propagation_trackers AS (
   FROM col_upd_propagation_trackers
 ), choose_last_event_in_day AS (
   SELECT *
-  FROM propagate_fwd_through_empy_upd_and_attach_inv_day_rn
+  FROM propagate_fwd_through_empty_upd_and_attach_inv_day_rn
   WHERE rn_day = 1
 ), customer_from_to_periods AS (
   select 
@@ -435,7 +435,7 @@ SELECT
   TRY_CAST(ct.DOBRaw AS DATE) AS DOB,
   ct.AddressLine1,
   ct.AddressLine2,
-  ct.ZipCode as PostalCode,
+  ct.ZipCode AS PostalCode,
   ct.City,
   ct.StateProv,
   ct.Country,
