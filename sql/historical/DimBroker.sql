@@ -1,5 +1,3 @@
--- ETL STUB
-
 /* Instructions for historical transformation from the specification document:
 
 4.5.2 DimBroker

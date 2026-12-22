@@ -1,18 +1,31 @@
 #!/usr/bin/env bash
 export MSYS_NO_PATHCONV=1
-set -e
+set -euo pipefail
 
-SCALE=${1:-3}
-MODE=${2:-}
-
-if [[ ! "$SCALE" =~ ^[1-9][0-9]{0,9}$ || ( -n "$MODE" && "$MODE" != "--etl" ) ]] ||
-    (( SCALE < 3 || SCALE > 2147483647 || $# > 2 )); then
-    echo "Usage: ./run.sh [scale factor >= 3] [--etl]" >&2
+usage() {
+    echo "Usage: ./run.sh [scale factor ...]" >&2
+    echo "No scale factors defaults to sf3. Example: ./run.sh 3 6 12 24" >&2
     exit 1
-fi
+}
 
 ROOT_DIR=$(cd -- "$(dirname -- "$0")" && pwd)
 cd "$ROOT_DIR"
+
+if (( $# == 0)); then
+    SCALE_FACTORS=(3)
+else
+    SCALE_FACTORS=("$@")
+fi
+
+for scale in "${SCALE_FACTORS[@]}"; do
+    if [[ ! "$scale" =~ ^[1-9][0-9]{0,9}$ ]] ||
+        (( scale < 3 || scale > 2147483647)); then
+        usage
+    fi
+done
+
+WARMUPS=1
+MEASURED_RUNS=5
 
 if [[ ! -f .env && -z "${MSSQL_SA_PASSWORD:-}" ]]; then
     PASSWORD_SUFFIX=$(openssl rand -hex 24)
@@ -22,119 +35,206 @@ fi
 
 mkdir -p data scripts sql benchmark_results
 
-DATA_DIR="data/sf${SCALE}"
-SCALE_ID=$(printf '%02d' "$SCALE")
-DATABASE="tpcdi_${SCALE_ID}"
-
 docker compose up -d sqlserver
-
 echo "Waiting for SQL Server..."
 
 SQL_READY=false
-
 for ((i=1; i<=30; i++)); do
-    if bash scripts/sqlcmd.sh -l 3 -Q "SELECT 1" \
-        >/dev/null 2>&1; then
+    if bash scripts/sqlcmd.sh -l 3 -Q "SELECT 1" >/dev/null 2>&1; then
         SQL_READY=true
         break
     fi
     sleep 2
 done
 
-if [[ "$SQL_READY" = false ]]; then
+if [[ "$SQL_READY" != true ]]; then
     echo "ERROR: SQL Server initialization or authentication failed." >&2
     exit 1
 fi
-
 echo "SQL Server is ready."
 
 dataset_complete() {
-    local BATCH FILE
+    local scale=$1
+    local data_dir="data/sf${scale}"
+    local batch file
 
-    for BATCH in Batch1 Batch2 Batch3; do
-        for FILE in BatchDate.txt Trade.txt CashTransaction.txt DailyMarket.txt HoldingHistory.txt Prospect.csv WatchHistory.txt; do
-            if [[ ! -s "$DATA_DIR/$BATCH/$FILE" ]]; then
-                return 1
-            fi
+    for batch in Batch1 Batch2 Batch3; do
+        for file in BatchDate.txt Trade.txt CashTransaction.txt DailyMarket.txt HoldingHistory.txt Prospect.csv WatchHistory.txt; do
+            [[ -s "$data_dir/$batch/$file" ]] || return 1
         done
     done
 
-    for FILE in Date.txt Time.txt Industry.txt StatusType.txt TaxRate.txt TradeType.txt CustomerMgmt.xml HR.csv TradeHistory.txt; do
-        if [[ ! -s "$DATA_DIR/Batch1/$FILE" ]]; then
-            return 1
-        fi
+    for file in Date.txt Time.txt Industry.txt StatusType.txt TaxRate.txt TradeType.txt CustomerMgmt.xml HR.csv TradeHistory.txt; do
+        [[ -s "$data_dir/Batch1/$file" ]] || return 1
     done
 
-    for BATCH in Batch2 Batch3; do
-        for FILE in Account.txt Customer.txt; do
-            if [[ ! -s "$DATA_DIR/$BATCH/$FILE" ]]; then
-                return 1
-            fi
+    for batch in Batch2 Batch3; do
+        for file in Account.txt Customer.txt; do
+            [[ -s "$data_dir/$batch/$file" ]] || return 1
         done
     done
 
-    if ! compgen -G "$DATA_DIR/Batch1/FINWIRE????Q?" > /dev/null; then
-        return 1
-    fi
-
-    return 0
+    compgen -G "$data_dir/Batch1/FINWIRE????Q?" >/dev/null
 }
 
-if dataset_complete; then
-    echo "Reusing existing dataset: $DATA_DIR"
-else
-    if [[ ! -f tools/digen/DIGen.jar ]]; then
-        echo "ERROR: DIGen.jar not found in tools/digen/" >&2
+wait_for_database() {
+    local database=$1
+    local ready=false
+
+    echo "Waiting for database $database..."
+    for ((i=1; i<=30; i++)); do
+        if bash scripts/sqlcmd.sh -d "$database" -l 3 -Q "SELECT 1" >/dev/null 2>&1; then
+            ready=true
+            break
+        fi
+        sleep 2
+    done
+
+    if [[ "$ready" != true ]]; then
+        echo "ERROR: Database $database failed to become available." >&2
         exit 1
     fi
+}
 
-    if [[ -d "$DATA_DIR" ]]; then
-        BACKUP_DIR="${DATA_DIR}-incomplete-$(date +%Y%m%d-%H%M%S)-$$"
-        echo "Incomplete dataset detected."
-        echo "Moving incomplete dataset to $BACKUP_DIR"
-        mv "$DATA_DIR" "$BACKUP_DIR"
+database_exists() {
+    local database=$1
+
+    bash scripts/sqlcmd.sh -d master -h -1 -W -Q "
+        SET NOCOUNT ON;
+        SELECT CASE WHEN DB_ID(N'$database') IS NOT NULL THEN 1 ELSE 0 END;
+    " | tr -d '[:space:]'
+}
+
+remove_database_files() {
+    local database=$1
+
+    docker compose exec -T sqlserver find /var/opt/mssql/data -maxdepth 1 -type f \
+        -name "${database}*.mdf" -delete
+    docker compose exec -T sqlserver find /var/opt/mssql/data -maxdepth 1 -type f \
+        -name "${database}*.ldf" -delete
+}
+
+ensure_database() {
+    local database=$1
+
+    if [[ "$(database_exists "$database")" == "1" ]]; then
+        echo "Reusing existing database: $database"
+        wait_for_database "$database"
+        return
     fi
 
-    echo "Generating TPC-DI data for scale factor $SCALE..."
+    remove_database_files "$database"
+    bash scripts/sqlcmd.sh -d master -Q "CREATE DATABASE [$database];"
+    wait_for_database "$database"
+}
 
-    docker compose run --rm generator bash -ec '
-        mkdir -p /tmp/digen
-        cp -a /tools/. /tmp/digen/
-        cd /tmp/digen
+recreate_database() {
+    local database=$1
 
-        if [[ -d PDGF && ! -d pdgf ]]; then
-            mv PDGF pdgf
+    if [[ "$(database_exists "$database")" == "1" ]]; then
+        bash scripts/sqlcmd.sh -d master -Q "
+            ALTER DATABASE [$database] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+        "
+        bash scripts/sqlcmd.sh -d master -Q "DROP DATABASE [$database];"
+    fi
+
+    remove_database_files "$database"
+    bash scripts/sqlcmd.sh -d master -Q "CREATE DATABASE [$database];"
+    wait_for_database "$database"
+}
+
+reject_bad_report() {
+    local scale=$1
+    local report="benchmark_results/sf${scale}.csv"
+
+    [[ -s "$report" ]] || {
+        echo "ERROR: Scale factor $scale produced no timing report." >&2
+        exit 1
+    }
+    if grep -Eq ',(stub|error)[[:space:]]*$' "$report"; then
+        echo "ERROR: Scale factor $scale produced a stub or failed benchmark report." >&2
+        exit 1
+    fi
+}
+
+for scale in "${SCALE_FACTORS[@]}"; do
+    data_dir="data/sf${scale}"
+
+    if dataset_complete "$scale"; then
+        echo "Reusing existing dataset: $data_dir"
+    else
+        if [[ ! -f tools/digen/DIGen.jar ]]; then
+            echo "ERROR: DIGen.jar not found in tools/digen/" >&2
+            exit 1
         fi
 
-        java -jar DIGen.jar -o "/data/sf$1" -sf "$1"
-    ' _ "$SCALE"
+        if [[ -d "$data_dir" ]]; then
+            backup_dir="${data_dir}-incomplete-$(date +%Y%m%d-%H%M%S)-$$"
+            echo "Incomplete dataset detected."
+            echo "Moving incomplete dataset to $backup_dir"
+            mv "$data_dir" "$backup_dir"
+        fi
 
-    if ! dataset_complete; then
-        echo "ERROR: Generated dataset is incomplete." >&2
-        exit 1
+        echo "Generating TPC-DI data for scale factor $scale..."
+        docker compose run --rm generator bash -ec '
+            mkdir -p /tmp/digen
+            cp -a /tools/. /tmp/digen/
+            cd /tmp/digen
+
+            if [[ -d PDGF && ! -d pdgf ]]; then
+                mv PDGF pdgf
+            fi
+
+            java -jar DIGen.jar -o "/data/sf$1" -sf "$1"
+        ' _ "$scale"
+
+        if ! dataset_complete "$scale"; then
+            echo "ERROR: Generated dataset is incomplete." >&2
+            exit 1
+        fi
+        echo "Data generation completed successfully."
     fi
 
-    echo "Data generation completed successfully."
-fi
+    database=$(printf 'tpcdi_%02d' "$scale")
+    ensure_database "$database"
+done
 
-echo "Creating database: $DATABASE"
+mkdir -p benchmark_results/runs
 
-bash scripts/sqlcmd.sh -d master -Q "IF DB_ID(N'$DATABASE') IS NULL CREATE DATABASE [$DATABASE]"
+for ((warmup=1; warmup<=WARMUPS; warmup++)); do
+    for scale in "${SCALE_FACTORS[@]}"; do
+        database=$(printf 'tpcdi_%02d' "$scale")
+        data_dir="data/sf${scale}"
 
-if [[ "$MODE" == "--etl" ]]; then
-    exec bash scripts/run_etl.sh "$SCALE" "$DATA_DIR"
-fi
+        echo "=== Warmup $warmup/$WARMUPS: scale factor $scale ==="
+        recreate_database "$database"
+        bash scripts/run_etl.sh "$scale" "$data_dir" all
+        reject_bad_report "$scale"
 
-echo "Creating warehouse schema..."
+        mkdir -p "benchmark_results/runs/sf${scale}"
+        cp "benchmark_results/sf${scale}.csv" \
+            "benchmark_results/runs/sf${scale}/warmup-${warmup}.csv"
+    done
+done
 
-bash scripts/sqlcmd.sh -d "$DATABASE" -i /sql/schema/create_tables.sql
+for ((run=1; run<=MEASURED_RUNS; run++)); do
+    for scale in "${SCALE_FACTORS[@]}"; do
+        database=$(printf 'tpcdi_%02d' "$scale")
+        data_dir="data/sf${scale}"
 
-echo "Warehouse schema created successfully."
+        echo "=== Measured run $run/$MEASURED_RUNS: scale factor $scale ==="
+        recreate_database "$database"
+        bash scripts/run_etl.sh "$scale" "$data_dir" all
+        reject_bad_report "$scale"
 
-echo
-echo "=================================================="
-echo "TPC-DI environment initialized successfully."
-echo "Scale factor: $SCALE"
-echo "Dataset: $DATA_DIR"
-echo "Database: $DATABASE"
-echo "=================================================="
+        mkdir -p "benchmark_results/runs/sf${scale}"
+        cp "benchmark_results/sf${scale}.csv" \
+            "benchmark_results/runs/sf${scale}/run-${run}.csv"
+    done
+done
+
+uv run --project tools/benchmark_report benchmark-report \
+    --scale-factors "${SCALE_FACTORS[@]}" \
+    --runs-dir benchmark_results/runs \
+    --output-dir benchmark_results/plots \
+    --averages-dir benchmark_results/averages

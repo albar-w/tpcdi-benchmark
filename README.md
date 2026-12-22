@@ -7,10 +7,24 @@ This project implements the [TPC-DI 1.1.0](https://www.tpc.org/tpc_documents_cur
 You need Docker with Compose, Bash (WSL or Git Bash on Windows), and the DIGen toolkit in `tools/digen/`.
 
 ```bash
-bash run.sh 3 --etl
+bash run.sh
 ```
 
-This starts SQL Server, generates or reuses `data/sf3/`, and runs all three batches on `tpcdi_03`. Use scale factors **3, 5, 10, and 20** for comparison. **Batch 1 rebuilds the warehouse**; later batches replace staging without resetting the warehouse. Timing and row counts go to `benchmark_results/`. Runs marked `stub` are not benchmark results.
+This is the unified entrypoint: it starts SQL Server, generates or reuses `data/sf3/`,
+and runs **1 warmup plus 5 measured benchmarks** on `tpcdi_03`. Pass another scale
+factor to run a benchmark for that factor, for example `bash run.sh 6`. **Batch 1
+rebuilds the warehouse**; later batches replace staging without resetting the warehouse.
+Timing and row counts go to `benchmark_results/`.
+
+To override the default with several scale factors:
+
+```bash
+bash run.sh 3 6 12 24
+```
+
+After setup, `run.sh` executes 1 warmup plus 5 measured runs for each scale factor,
+stores raw reports in `benchmark_results/runs/sf{scale}/`, and generates averaged
+plots and increment tables under `benchmark_results/`.
 
 To rerun one batch using an existing dataset and database:
 
@@ -19,6 +33,16 @@ bash scripts/run_etl.sh 3 data/sf3 2
 ```
 
 Run earlier batches before testing incrementals. SQL Server is available at `localhost,1434` with `sa` and the password from `.env` (or `MSSQL_SA_PASSWORD`). Stop it with `docker compose down`.
+
+The tool writes:
+
+- `benchmark_results/plots/scale_factor_trends.png`
+- `benchmark_results/plots/table_comparison.png`
+- `benchmark_results/plots/increment_table.csv`
+- `benchmark_results/plots/increment_table.md`
+- one averaged CSV under `benchmark_results/averages/`
+
+Every metric is compared with the smallest requested scale factor. 
 
 ## Work on a table
 
