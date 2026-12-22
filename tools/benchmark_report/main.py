@@ -1,5 +1,6 @@
 import argparse
 import csv
+import math
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -158,28 +159,53 @@ def plot_trends(output: Path, scale_factors: list[int], averages: dict[int, dict
     plt.close(fig)
 
 
+TABLE_PREFIX = "Batch 1 table "
+INCREMENTAL_MIN_SECONDS = 1800.0
+
+
+def categorise_tables(tables: Iterable[str]) -> dict[str, list[str]]:
+    categories: dict[str, list[str]] = {"fact": [], "dim": [], "other": []}
+    for table in tables:
+        if table.startswith("Fact"):
+            categories["fact"].append(table)
+        elif table.startswith("Dim"):
+            categories["dim"].append(table)
+        else:
+            categories["other"].append(table)
+    return categories
+
+
+def historical_tables(scale_factors: list[int], averages: dict[int, dict[str, float]]) -> list[str]:
+    tables: list[str] = []
+    for sf in scale_factors:
+        for label in averages[sf]:
+            if label.startswith(TABLE_PREFIX):
+                table = label[len(TABLE_PREFIX):]
+                if table not in tables:
+                    tables.append(table)
+    return tables
+
+
 def plot_table_bars(
     output: Path,
     scale_factors: list[int],
     averages: dict[int, dict[str, float]],
     tables: list[str],
-) -> None:
-    if not tables:
-        return
-    labels = [f"Batch 1 table {table}" for table in tables]
+    title: str,
+) -> bool:
     available = [
-        label
-        for label in labels
-        if any(label in source for source in averages.values())
+        table
+        for table in tables
+        if any(f"{TABLE_PREFIX}{table}" in source for source in averages.values())
     ]
     if not available:
-        return
+        return False
 
     x = range(len(available))
     width = 0.8 / len(scale_factors)
-    fig, ax = plt.subplots(figsize=(12, 7))
+    fig, ax = plt.subplots(figsize=(max(8, len(available) * 0.9 + 3), 7))
     for index, sf in enumerate(scale_factors):
-        ys = [averages[sf].get(label, float("nan")) / 1000 for label in available]
+        ys = [averages[sf].get(f"{TABLE_PREFIX}{table}", float("nan")) / 1000 for table in available]
         ax.bar(
             [position + (index - len(scale_factors) / 2) * width + width / 2 for position in x],
             ys,
@@ -187,13 +213,129 @@ def plot_table_bars(
             label=f"sf{sf}",
         )
     ax.set_xticks(list(x))
-    ax.set_xticklabels(
-        [label.replace("Batch 1 table ", "") for label in available],
-        rotation=35,
-        ha="right",
-    )
+    ax.set_xticklabels(available, rotation=35, ha="right")
     ax.set_ylabel("Average elapsed time (seconds)")
-    ax.set_title("Batch 1 table ingestion comparison")
+    ax.set_title(title)
+    ax.grid(True, axis="y", alpha=0.25)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(output, dpi=160)
+    plt.close(fig)
+    return True
+
+
+def average_row_counts(paths: list[Path]) -> dict[str, float]:
+    values: dict[str, list[float]] = defaultdict(list)
+    for path in paths:
+        for row in read_csv(path):
+            try:
+                count = float(row["row_count"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            values[metric_label(row)].append(count)
+    return {label: sum(items) / len(items) for label, items in values.items()}
+
+
+def tpcdi_metrics(elapsed: dict[str, float], row_counts: dict[str, float]) -> dict[str, float | None]:
+    """TPC-DI throughput: R = staged input records, E = batch elapsed seconds."""
+    metrics: dict[str, float | None] = {}
+    for batch, key in ((1, "H"), (2, "I1"), (3, "I2")):
+        records = row_counts.get(f"Batch {batch} staging")
+        elapsed_ms = elapsed.get(f"Batch {batch} batch")
+        seconds = None if elapsed_ms is None else elapsed_ms / 1000
+        metrics[f"R_{key}"] = records
+        metrics[f"E_{key}"] = seconds
+        valid = records is not None and seconds is not None and seconds > 0
+        if key == "H":
+            metrics["T_H"] = records / seconds if valid else None
+        else:
+            metrics[f"T_{key}"] = records / max(seconds, INCREMENTAL_MIN_SECONDS) if valid else None
+            metrics[f"T_{key}_raw"] = records / seconds if valid else None
+
+    t_h, t_i1, t_i2 = metrics["T_H"], metrics["T_I1"], metrics["T_I2"]
+    if t_h is None or t_i1 is None or t_i2 is None:
+        metrics["TPC-DI_RPS"] = None
+    else:
+        metrics["TPC-DI_RPS"] = float(math.floor(math.sqrt(t_h * min(t_i1, t_i2))))
+    return metrics
+
+
+TPCDI_COLUMNS = [
+    "R_H", "E_H", "T_H",
+    "R_I1", "E_I1", "T_I1", "T_I1_raw",
+    "R_I2", "E_I2", "T_I2", "T_I2_raw",
+    "TPC-DI_RPS",
+]
+
+
+def format_metric(value: float | None) -> str:
+    if value is None:
+        return "N/A"
+    if value == int(value):
+        return str(int(value))
+    return f"{value:.2f}"
+
+
+def build_tpcdi_table(
+    scale_factors: list[int],
+    metrics: dict[int, dict[str, float | None]],
+) -> list[dict[str, str]]:
+    baseline = metrics[min(scale_factors)]
+    rows = []
+    for sf in scale_factors:
+        row = {"scale_factor": str(sf)}
+        row.update({column: format_metric(metrics[sf][column]) for column in TPCDI_COLUMNS})
+        row["T_H_increment"] = increment(metrics[sf]["T_H"], baseline["T_H"])
+        row["TPC-DI_RPS_increment"] = increment(metrics[sf]["TPC-DI_RPS"], baseline["TPC-DI_RPS"])
+        rows.append(row)
+    return rows
+
+
+def write_tpcdi_table(output_dir: Path, rows: list[dict[str, str]]) -> None:
+    fieldnames = ["scale_factor", *TPCDI_COLUMNS, "T_H_increment", "TPC-DI_RPS_increment"]
+    with (output_dir / "tpcdi_metrics.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    with (output_dir / "tpcdi_metrics.md").open("w", encoding="utf-8") as handle:
+        handle.write(
+            "R = staged input records, E = batch elapsed seconds, T = rows/s. "
+            f"T_I uses max(E, {INCREMENTAL_MIN_SECONDS:.0f}); T_I*_raw = R/E (non-official).\n\n"
+        )
+        handle.write("| " + " | ".join(fieldnames) + " |\n")
+        handle.write("| " + " | ".join(["---"] * len(fieldnames)) + " |\n")
+        for row in rows:
+            handle.write("| " + " | ".join(row[name] for name in fieldnames) + " |\n")
+
+
+def plot_tpcdi(
+    output: Path,
+    scale_factors: list[int],
+    metrics: dict[int, dict[str, float | None]],
+) -> None:
+    series = {
+        "T_H": "Historical T_H",
+        "T_I1": "Incremental T_I1",
+        "T_I2": "Incremental T_I2",
+        "TPC-DI_RPS": "TPC-DI_RPS",
+    }
+    x = range(len(scale_factors))
+    width = 0.8 / len(series)
+    fig, ax = plt.subplots(figsize=(10, 6))
+    for index, (key, label) in enumerate(series.items()):
+        ys = [metrics[sf][key] or float("nan") for sf in scale_factors]
+        ax.bar(
+            [position + (index - len(series) / 2) * width + width / 2 for position in x],
+            ys,
+            width=width,
+            label=label,
+        )
+    ax.set_xticks(list(x))
+    ax.set_xticklabels([f"sf{sf}" for sf in scale_factors])
+    ax.set_yscale("log")
+    ax.set_ylabel("Rows per second (log scale)")
+    ax.set_title("TPC-DI throughput")
     ax.grid(True, axis="y", alpha=0.25)
     ax.legend()
     fig.tight_layout()
@@ -274,16 +416,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--tables",
         nargs="+",
-        default=[
-            "DimCompany",
-            "DimCustomer",
-            "DimAccount",
-            "FactMarketHistory",
-            "DimTrade",
-            "FactCashBalances",
-            "FactWatches",
-            "FactHoldings",
-        ],
+        default=None,
+        help="Optional explicit table subset, written to tables_selected.png",
     )
     return parser.parse_args()
 
@@ -294,59 +428,58 @@ def main() -> int:
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     averages: dict[int, dict[str, float]] = {}
+    metrics: dict[int, dict[str, float | None]] = {}
     for sf in scale_factors:
         paths = discover_runs(args.runs_dir, sf, args.benchmarks_dir)
         if not paths:
             print(f"ERROR: No benchmark CSV found for scale factor {sf}", file=sys.stderr)
             return 2
         write_averages(args.averages_dir, sf, paths)
+        averages[sf] = average_runs(paths)
+        metrics[sf] = tpcdi_metrics(averages[sf], average_row_counts(paths))
 
-        raw_averages: dict[str, float] = {}
-        for path in paths:
-            for row in read_csv(path):
-                try:
-                    elapsed = float(row["elapsed_ms"])
-                except (KeyError, TypeError, ValueError):
-                    continue
-                label = metric_label(row)
-                raw_averages.setdefault(label, 0.0)
-                raw_averages[label] += elapsed
+    outputs = [args.output_dir / "scale_factor_trends.png"]
+    plot_trends(outputs[0], scale_factors, averages)
 
-        count_by_label: dict[str, int] = defaultdict(int)
-        for path in paths:
-            seen_in_run: set[str] = set()
-            for row in read_csv(path):
-                label = metric_label(row)
-                if label not in seen_in_run:
-                    seen_in_run.add(label)
-                    count_by_label[label] += 1
-
-        for label, total in raw_averages.items():
-            raw_averages[label] = total / max(count_by_label[label], 1)
-        averages[sf] = raw_averages
-
-    plot_trends(args.output_dir / "scale_factor_trends.png", scale_factors, averages)
-
-    plot_table_bars(
-        args.output_dir / "table_comparison.png",
-        scale_factors,
-        averages,
-        args.tables,
-    )
+    titles = {
+        "fact": "Historical load: Fact tables",
+        "dim": "Historical load: Dim tables",
+        "other": "Historical load: other tables",
+    }
+    categories = categorise_tables(historical_tables(scale_factors, averages))
+    for name, tables in categories.items():
+        path = args.output_dir / f"tables_{name}.png"
+        if plot_table_bars(path, scale_factors, averages, tables, titles[name]):
+            outputs.append(path)
+    if args.tables:
+        path = args.output_dir / "tables_selected.png"
+        if plot_table_bars(path, scale_factors, averages, args.tables, "Historical load: selected tables"):
+            outputs.append(path)
 
     rows = build_increment_table(scale_factors, averages)
     write_increment_table(args.output_dir, scale_factors, rows)
 
-    print(csv_header := "metric," + ",".join(f"sf{sf}" for sf in scale_factors))
+    tpcdi_rows = build_tpcdi_table(scale_factors, metrics)
+    write_tpcdi_table(args.output_dir, tpcdi_rows)
+    tpcdi_plot = args.output_dir / "tpcdi_throughput.png"
+    plot_tpcdi(tpcdi_plot, scale_factors, metrics)
+    outputs.append(tpcdi_plot)
+
+    print("metric," + ",".join(f"sf{sf}" for sf in scale_factors))
     for row in rows:
-        print(
-            row["metric"]
-            + ","
-            + ",".join(row[f"sf{sf}_increment"] for sf in scale_factors)
-        )
-    print(f"\nPlots: {args.output_dir / 'scale_factor_trends.png'}")
-    print(f"Table chart: {args.output_dir / 'table_comparison.png'}")
+        print(row["metric"] + "," + ",".join(row[f"sf{sf}_increment"] for sf in scale_factors))
+
+    print("\nTPC-DI metrics")
+    summary = ["scale_factor", "T_H", "T_I1", "T_I2", "T_I1_raw", "T_I2_raw", "TPC-DI_RPS", "TPC-DI_RPS_increment"]
+    print(",".join(summary))
+    for row in tpcdi_rows:
+        print(",".join(row[name] for name in summary))
+
+    print()
+    for path in outputs:
+        print(f"Plot: {path}")
     print(f"Increment table: {args.output_dir / 'increment_table.csv'}")
+    print(f"TPC-DI metrics: {args.output_dir / 'tpcdi_metrics.csv'}")
     return 0
 
 

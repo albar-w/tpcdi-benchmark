@@ -65,3 +65,41 @@ def test_discovery_prefers_repeated_runs() -> None:
         legacy.write_text("legacy\n", encoding="utf-8")
 
         assert main.discover_runs(runs, 6, benchmarks) == [run_file]
+
+
+def tpcdi_inputs(e1: float, e2: float, e3: float) -> tuple[dict[str, float], dict[str, float]]:
+    elapsed = {"Batch 1 batch": e1 * 1000, "Batch 2 batch": e2 * 1000, "Batch 3 batch": e3 * 1000}
+    rows = {"Batch 1 staging": 1_000_000, "Batch 2 staging": 36_000, "Batch 3 staging": 72_000}
+    return elapsed, rows
+
+
+def test_tpcdi_historical_and_incremental_floor() -> None:
+    metrics = main.tpcdi_metrics(*tpcdi_inputs(100, 10, 3600))
+    assert metrics["T_H"] == 10_000
+    assert metrics["T_I1"] == 36_000 / 1800
+    assert metrics["T_I1_raw"] == 3_600
+    assert metrics["T_I2"] == 72_000 / 3600
+
+
+def test_tpcdi_global_uses_min_and_floors() -> None:
+    metrics = main.tpcdi_metrics(*tpcdi_inputs(100, 10, 10))
+    # T_H = 10000, T_I1 = 20, T_I2 = 40 -> floor(sqrt(10000 * 20)) = 447
+    assert metrics["TPC-DI_RPS"] == 447
+
+
+def test_tpcdi_missing_inputs_are_none() -> None:
+    elapsed, rows = tpcdi_inputs(100, 10, 10)
+    del rows["Batch 3 staging"]
+    metrics = main.tpcdi_metrics(elapsed, rows)
+    assert metrics["T_I2"] is None
+    assert metrics["TPC-DI_RPS"] is None
+    assert metrics["T_H"] == 10_000
+
+
+def test_table_categories() -> None:
+    categories = main.categorise_tables(["FactHoldings", "DimCompany", "DImessages", "Audit"])
+    assert categories == {
+        "fact": ["FactHoldings"],
+        "dim": ["DimCompany"],
+        "other": ["DImessages", "Audit"],
+    }

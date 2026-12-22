@@ -37,10 +37,20 @@ Run earlier batches before testing incrementals. SQL Server is available at `loc
 The tool writes:
 
 - `benchmark_results/plots/scale_factor_trends.png`
-- `benchmark_results/plots/table_comparison.png`
+- `benchmark_results/plots/tables_fact.png`, `tables_dim.png`, `tables_other.png`
+  (historical-load time per table, grouped by category; pass `--tables A B ...`
+  to the tool to also write `tables_selected.png`)
 - `benchmark_results/plots/increment_table.csv`
 - `benchmark_results/plots/increment_table.md`
+- `benchmark_results/plots/tpcdi_metrics.csv`, `tpcdi_metrics.md` and
+  `tpcdi_throughput.png`
 - one averaged CSV under `benchmark_results/averages/`
+
+The TPC-DI metrics use R = staged input records (`staging` row count) and
+E = batch elapsed seconds: `T_H = R_H / E_H`, `T_Ij = R_Ij / max(E_Ij, 1800)`,
+and `TPC-DI_RPS = floor(sqrt(T_H * min(T_I1, T_I2)))`. The non-official
+`T_I*_raw = R / E` columns are also reported because small scale factors finish
+the incremental batches far below the 1800-second floor.
 
 Every metric is compared with the smallest requested scale factor. 
 
