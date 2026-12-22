@@ -182,14 +182,14 @@ INCREMENTAL_MIN_SECONDS = 1800.0
 
 
 def categorise_tables(tables: Iterable[str]) -> dict[str, list[str]]:
-    categories: dict[str, list[str]] = {"fact": [], "dim": [], "other": []}
+    categories: dict[str, list[str]] = {"fact": [], "dim": [], "ref": []}
     for table in tables:
         if table.startswith("Fact"):
             categories["fact"].append(table)
         elif table.startswith("Dim"):
             categories["dim"].append(table)
         else:
-            categories["other"].append(table)
+            categories["ref"].append(table)
     return categories
 
 
@@ -271,11 +271,13 @@ def tpcdi_metrics(elapsed: dict[str, float], row_counts: dict[str, float]) -> di
             metrics[f"T_{key}"] = records / max(seconds, INCREMENTAL_MIN_SECONDS) if valid else None
             metrics[f"T_{key}_raw"] = records / seconds if valid else None
 
-    t_h, t_i1, t_i2 = metrics["T_H"], metrics["T_I1"], metrics["T_I2"]
+    t_h, t_i1, t_i2, t_i1_raw, t_i2_raw = \
+        metrics["T_H"], metrics["T_I1"], metrics["T_I2"], metrics["T_I1_raw"], metrics["T_I2_raw"]
     if t_h is None or t_i1 is None or t_i2 is None:
         metrics["TPC-DI_RPS"] = None
     else:
         metrics["TPC-DI_RPS"] = float(math.floor(math.sqrt(t_h * min(t_i1, t_i2))))
+        metrics["TPC-DI_RPS_raw"] = float(math.floor(math.sqrt(t_h * min(t_i1_raw, t_i2_raw))))
     return metrics
 
 
@@ -283,7 +285,7 @@ TPCDI_COLUMNS = [
     "R_H", "E_H", "T_H",
     "R_I1", "E_I1", "T_I1", "T_I1_raw",
     "R_I2", "E_I2", "T_I2", "T_I2_raw",
-    "TPC-DI_RPS",
+    "TPC-DI_RPS", "TPC-DI_RPS_raw"
 ]
 
 
@@ -307,13 +309,15 @@ def build_tpcdi_table(
         row.update({column: format_metric(metrics[sf][column]) for column in TPCDI_COLUMNS})
         row["T_H_increment"] = increment(metrics[sf]["T_H"], baseline["T_H"])
         row["TPC-DI_RPS_increment"] = increment(metrics[sf]["TPC-DI_RPS"], baseline["TPC-DI_RPS"])
+        row["TPC-DI_RPS_raw_increment"] = increment(metrics[sf]["TPC-DI_RPS_raw"], baseline["TPC-DI_RPS_raw"])
         row["validation"] = validations[sf]
         rows.append(row)
     return rows
 
 
 def write_tpcdi_table(output_dir: Path, rows: list[dict[str, str]]) -> None:
-    fieldnames = ["scale_factor", *TPCDI_COLUMNS, "T_H_increment", "TPC-DI_RPS_increment", "validation"]
+    fieldnames = ["scale_factor", *TPCDI_COLUMNS, "T_H_increment", "TPC-DI_RPS_increment", "TPC-DI_RPS_raw_increment", 
+                  "validation"]
     with (output_dir / "tpcdi_metrics.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
@@ -335,16 +339,18 @@ def plot_tpcdi(
     output: Path,
     scale_factors: list[int],
     metrics: dict[int, dict[str, float | None]],
+    use_raw = False
 ) -> None:
     series = {
         "T_H": "Historical T_H",
-        "T_I1": "Incremental T_I1",
-        "T_I2": "Incremental T_I2",
-        "TPC-DI_RPS": "TPC-DI_RPS",
+        "T_I1" if not use_raw else "T_I1_raw": "Incremental T_I1",
+        "T_I2" if not use_raw else "T_I2_raw": "Incremental T_I2",
+        "TPC-DI_RPS" if not use_raw else "TPC-DI_RPS_raw": "TPC-DI_RPS",
     }
     x = range(len(scale_factors))
     width = 0.8 / len(series)
     fig, ax = plt.subplots(figsize=(10, 6))
+    maxys = 0
     for index, (key, label) in enumerate(series.items()):
         ys = [metrics[sf][key] or float("nan") for sf in scale_factors]
         ax.bar(
@@ -353,9 +359,12 @@ def plot_tpcdi(
             width=width,
             label=label,
         )
+        if max(ys) > maxys:
+            maxys = max(ys)
     ax.set_xticks(list(x))
     ax.set_xticklabels([f"sf{sf}" for sf in scale_factors])
     ax.set_yscale("log")
+    ax.set_yticks([10**e for e in range(1, 10) if 10**(e-1) < maxys])
     ax.set_ylabel("Rows per second (log scale)")
     ax.set_title("TPC-DI throughput")
     ax.grid(True, axis="y", alpha=0.25)
@@ -466,8 +475,8 @@ def main() -> int:
 
     titles = {
         "fact": "Historical load: Fact tables",
-        "dim": "Historical load: Dim tables",
-        "other": "Historical load: other tables",
+        "dim": "Historical load: Dimension tables",
+        "ref": "Historical load: Reference tables",
     }
     categories = categorise_tables(historical_tables(scale_factors, averages))
     for name, tables in categories.items():
@@ -486,6 +495,9 @@ def main() -> int:
     write_tpcdi_table(args.output_dir, tpcdi_rows)
     tpcdi_plot = args.output_dir / "tpcdi_throughput.png"
     plot_tpcdi(tpcdi_plot, scale_factors, metrics)
+    outputs.append(tpcdi_plot)
+    tpcdi_plot = args.output_dir / "tpcdi_throughput_fair.png"
+    plot_tpcdi(tpcdi_plot, scale_factors, metrics, True)
     outputs.append(tpcdi_plot)
 
     print("metric," + ",".join(f"sf{sf}" for sf in scale_factors))
