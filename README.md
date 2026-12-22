@@ -51,6 +51,15 @@ The timing CSV's `validation` column is `validated` if all applicable implemente
 checks passed, `non_validated` if one or more failed (including missing or
 duplicate expectations), and `not_checked` if there is no validation evidence. An audit mismatch does not stop ETL or exclude a timing.
 
+To check validation without touching saved results or plots, run one full ETL in a throwaway database:
+
+```bash
+bash scripts/validate_audit.sh [SCALE] [--keep-db]   # default SCALE=3
+```
+
+It prints totals, non-validated tables and every audit check, writes
+`benchmark_results/tpcdi_validation_sf{SCALE}_{PID}{,.audit}.csv`, and drops the database unless `--keep-db` is given. Exit status is 0 if all checks pass, 1 if any fail, and 2 on usage or ETL errors.
+
 The TPC-DI metrics use R = staged input records (`staging` row count) and
 E = batch elapsed seconds: `T_H = R_H / E_H`, `T_Ij = R_Ij / max(E_Ij, 1800)`,
 and `TPC-DI_RPS = floor(sqrt(T_H * min(T_I1, T_I2)))`. The non-official
