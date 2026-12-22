@@ -121,8 +121,32 @@ def test_table_categories() -> None:
     assert categories == {
         "fact": ["FactHoldings"],
         "dim": ["DimCompany"],
-        "other": ["DImessages", "Audit"],
+        "ref": ["DImessages", "Audit"],
     }
+
+
+def test_table_elapsed_aggregates_only_requested_batches() -> None:
+    averages = {
+        3: {
+            "Batch 1 table FactMarketHistory": 500_000,
+            "Batch 2 table FactMarketHistory": 20_000,
+            "Batch 3 table FactMarketHistory": 30_000,
+        }
+    }
+    assert main.table_elapsed_ms(averages, 3, "FactMarketHistory", (1,)) == 500_000
+    assert main.table_elapsed_ms(averages, 3, "FactMarketHistory", (2, 3)) == 50_000
+    assert main.table_elapsed_ms(averages, 3, "FactMarketHistory", (1, 2, 3)) == 550_000
+
+
+def test_benchmark_tables_include_all_batches() -> None:
+    averages = {
+        3: {
+            "Batch 1 table DimCompany": 10,
+            "Batch 2 table FactHoldings": 20,
+            "Batch 3 table Audit": 30,
+        }
+    }
+    assert main.benchmark_tables([3], averages) == ["DimCompany", "FactHoldings", "Audit"]
 
 
 def test_diagnostic_tables_are_excluded_from_comparisons(tmp_path: Path) -> None:

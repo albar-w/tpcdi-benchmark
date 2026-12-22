@@ -10,6 +10,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.patches import Patch
 
 
 HEADERS = [
@@ -179,6 +180,19 @@ def plot_trends(output: Path, scale_factors: list[int], averages: dict[int, dict
 
 TABLE_PREFIX = "Batch 1 table "
 INCREMENTAL_MIN_SECONDS = 1800.0
+PLOT_VIEWS = {
+    "historical": ((1,), "Historical load (Batch 1)"),
+    "incremental": ((2, 3), "Incremental loads (Batches 2 + 3)"),
+    "total": ((1, 2, 3), "Total (Batches 1 + 2 + 3)"),
+}
+CATEGORY_TITLES = {"fact": "Fact tables", "dim": "Dimension tables", "ref": "Reference tables"}
+LEGACY_TABLE_PLOTS = (
+    "tables_fact.png",
+    "tables_dim.png",
+    "tables_ref.png",
+    "tables_other.png",
+    "tables_selected.png",
+)
 
 
 def categorise_tables(tables: Iterable[str]) -> dict[str, list[str]]:
@@ -193,15 +207,37 @@ def categorise_tables(tables: Iterable[str]) -> dict[str, list[str]]:
     return categories
 
 
-def historical_tables(scale_factors: list[int], averages: dict[int, dict[str, float]]) -> list[str]:
+def benchmark_tables(scale_factors: list[int], averages: dict[int, dict[str, float]]) -> list[str]:
     tables: list[str] = []
     for sf in scale_factors:
         for label in averages[sf]:
-            if label.startswith(TABLE_PREFIX):
-                table = label[len(TABLE_PREFIX):]
-                if table not in tables:
-                    tables.append(table)
+            prefix, separator, table = label.partition(" table ")
+            if separator and prefix.startswith("Batch ") and prefix[6:].isdigit() and table not in tables:
+                tables.append(table)
     return tables
+
+
+def table_label(batch: int, table: str) -> str:
+    return f"Batch {batch} table {table}"
+
+
+def table_elapsed_ms(
+    averages: dict[int, dict[str, float]],
+    scale_factor: int,
+    table: str,
+    batches: tuple[int, ...],
+) -> float | None:
+    values = [
+        averages[scale_factor][table_label(batch, table)]
+        for batch in batches
+        if table_label(batch, table) in averages[scale_factor]
+    ]
+    return sum(values) if values else None
+
+
+def lighten(color: tuple[float, ...], amount: float) -> tuple[float, float, float]:
+    """Blend an RGB colour towards white; amount 0 keeps it, 1 gives white."""
+    return tuple(channel + (1 - channel) * amount for channel in color[:3])
 
 
 def plot_table_bars(
@@ -210,34 +246,112 @@ def plot_table_bars(
     averages: dict[int, dict[str, float]],
     tables: list[str],
     title: str,
+    batches: tuple[int, ...] = (1,),
 ) -> bool:
     available = [
         table
         for table in tables
         if table.casefold() not in DIAGNOSTIC_TABLES
-        and any(f"{TABLE_PREFIX}{table}" in source for source in averages.values())
+        and any(
+            table_elapsed_ms(averages, sf, table, batches) is not None
+            for sf in scale_factors
+        )
     ]
     if not available:
         return False
 
+    output.parent.mkdir(parents=True, exist_ok=True)
     x = range(len(available))
     width = 0.8 / len(scale_factors)
+    colors = plt.get_cmap("tab10").colors
+    shades = (0.0, 0.4, 0.65)
     fig, ax = plt.subplots(figsize=(max(8, len(available) * 0.9 + 3), 7))
     for index, sf in enumerate(scale_factors):
-        ys = [averages[sf].get(f"{TABLE_PREFIX}{table}", float("nan")) / 1000 for table in available]
-        ax.bar(
-            [position + (index - len(scale_factors) / 2) * width + width / 2 for position in x],
-            ys,
-            width=width,
-            label=f"sf{sf}",
-        )
+        positions = [
+            position + (index - len(scale_factors) / 2) * width + width / 2
+            for position in x
+        ]
+        base_color = colors[index % len(colors)]
+        bottoms = [0.0] * len(available)
+        for batch_index, batch in enumerate(batches):
+            elapsed = [
+                averages[sf].get(table_label(batch, table), 0.0) / 1000
+                for table in available
+            ]
+            if len(batches) == 1:
+                elapsed = [
+                    float("nan")
+                    if table_label(batch, table) not in averages[sf]
+                    else averages[sf][table_label(batch, table)] / 1000
+                    for table in available
+                ]
+            ax.bar(
+                positions,
+                elapsed,
+                width=width,
+                bottom=bottoms if len(batches) > 1 else None,
+                color=lighten(base_color, shades[batch_index]),
+                edgecolor="white" if len(batches) > 1 else None,
+                linewidth=0.4,
+                label=f"sf{sf}" if len(batches) == 1 else "_nolegend_",
+            )
+            if len(batches) > 1:
+                bottoms = [bottom + segment for bottom, segment in zip(bottoms, elapsed)]
     ax.set_xticks(list(x))
     ax.set_xticklabels(available, rotation=35, ha="right")
-    ax.set_ylabel("Average elapsed time (seconds)")
+    ax.set_ylabel(
+        "Sum of average elapsed times (seconds)"
+        if len(batches) > 1
+        else "Average elapsed time (seconds)"
+    )
     ax.set_title(title)
     ax.grid(True, axis="y", alpha=0.25)
-    ax.legend()
-    fig.tight_layout()
+    if len(batches) == 1:
+        ax.legend()
+        fig.tight_layout()
+    else:
+        totals_by_table = [
+            max(
+                sum(
+                    averages[sf].get(table_label(batch, table), 0.0)
+                    for batch in batches
+                )
+                for sf in scale_factors
+            )
+            for table in available
+        ]
+        tallest_index = totals_by_table.index(max(totals_by_table))
+        legend_loc = "upper left" if tallest_index >= len(available) / 2 else "upper right"
+        legend_x = 0.0 if legend_loc == "upper left" else 1.0
+
+        scale_handles = [
+            Patch(facecolor=colors[index % len(colors)], label=f"sf{sf}")
+            for index, sf in enumerate(scale_factors)
+        ]
+        scale_legend = ax.legend(
+            handles=scale_handles,
+            title="Scale factor",
+            loc=legend_loc,
+            bbox_to_anchor=(legend_x, 1.0),
+            ncol=2,
+            fontsize="small",
+        )
+        ax.add_artist(scale_legend)
+        batch_handles = [
+            Patch(
+                facecolor=lighten((0.25, 0.25, 0.25), shades[index]),
+                label=f"Batch {batch}",
+            )
+            for index, batch in enumerate(batches)
+        ]
+        ax.legend(
+            handles=batch_handles,
+            title="Batch",
+            loc=legend_loc,
+            bbox_to_anchor=(legend_x, 0.88),
+            fontsize="small",
+        )
+        fig.tight_layout()
     fig.savefig(output, dpi=160)
     plt.close(fig)
     return True
@@ -448,7 +562,7 @@ def parse_args() -> argparse.Namespace:
         "--tables",
         nargs="+",
         default=None,
-        help="Optional explicit table subset, written to tables_selected.png",
+        help="Optional table subset, written to historical/selected.png, incremental/selected.png and total/selected.png",
     )
     return parser.parse_args()
 
@@ -473,20 +587,20 @@ def main() -> int:
     outputs = [args.output_dir / "scale_factor_trends.png"]
     plot_trends(outputs[0], scale_factors, averages)
 
-    titles = {
-        "fact": "Historical load: Fact tables",
-        "dim": "Historical load: Dimension tables",
-        "ref": "Historical load: Reference tables",
-    }
-    categories = categorise_tables(historical_tables(scale_factors, averages))
-    for name, tables in categories.items():
-        path = args.output_dir / f"tables_{name}.png"
-        if plot_table_bars(path, scale_factors, averages, tables, titles[name]):
-            outputs.append(path)
+    for legacy_plot in LEGACY_TABLE_PLOTS:
+        (args.output_dir / legacy_plot).unlink(missing_ok=True)
+    for view in PLOT_VIEWS:
+        (args.output_dir / view / "selected.png").unlink(missing_ok=True)
+
+    categories = categorise_tables(benchmark_tables(scale_factors, averages))
     if args.tables:
-        path = args.output_dir / "tables_selected.png"
-        if plot_table_bars(path, scale_factors, averages, args.tables, "Historical load: selected tables"):
-            outputs.append(path)
+        categories["selected"] = args.tables
+    for view, (batches, view_title) in PLOT_VIEWS.items():
+        for name, tables in categories.items():
+            path = args.output_dir / view / f"{name}.png"
+            title = f"{view_title}: {CATEGORY_TITLES.get(name, 'Selected tables')}"
+            if plot_table_bars(path, scale_factors, averages, tables, title, batches):
+                outputs.append(path)
 
     rows = build_increment_table(scale_factors, averages)
     write_increment_table(args.output_dir, scale_factors, rows)

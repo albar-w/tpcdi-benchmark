@@ -37,9 +37,11 @@ Run earlier batches before testing incrementals. SQL Server is available at `loc
 The tool writes:
 
 - `benchmark_results/plots/scale_factor_trends.png`
-- `benchmark_results/plots/tables_fact.png`, `tables_dim.png`, `tables_other.png`
-  (historical-load time per table, grouped by category; pass `--tables A B ...`
-  to the tool to also write `tables_selected.png`)
+- `benchmark_results/plots/historical/{fact,dim,ref}.png` (Batch 1 averages)
+- `benchmark_results/plots/incremental/{fact,dim,ref}.png` (stacked Batch 2 + 3 averages)
+- `benchmark_results/plots/total/{fact,dim,ref}.png` (stacked Batch 1 + 2 + 3 averages)
+  Each scale factor uses a base color; later batches are lighter shades. Pass
+  `--tables A B ...` to also write `selected.png` in each view directory.
 - `benchmark_results/plots/increment_table.csv`
 - `benchmark_results/plots/increment_table.md`
 - `benchmark_results/plots/tpcdi_metrics.csv`, `tpcdi_metrics.md` and
