@@ -1,4 +1,4 @@
--- Compare the current dbo.stg_Prospect snapshot and recalculate IsCustomer.
+-- Compare the current dbo.stg_Prospect snapshot and initialize IsCustomer.
 
 DECLARE @RowsWritten BIGINT, @SourceRows BIGINT, @InsertedRows BIGINT, @UpdatedRows BIGINT;
 DECLARE @MessageData VARCHAR(20);
@@ -14,21 +14,7 @@ IF @SK_DateID IS NULL OR @BatchID IS NULL
 SELECT
     AgencyID,
     CAST(0 AS BIT) AS InputChanged,
-    CASE
-        WHEN EXISTS (
-            SELECT 1
-            FROM dbo.DimCustomer AS d
-            WHERE d.IsCurrent = 1
-              AND d.Status = 'ACTIVE'
-              AND UPPER(p.LastName) = UPPER(d.LastName)
-              AND UPPER(p.FirstName) = UPPER(d.FirstName)
-              AND UPPER(p.AddressLine1) = UPPER(d.AddressLine1)
-              AND UPPER(p.AddressLine2) IS NOT DISTINCT FROM UPPER(d.AddressLine2)
-              AND UPPER(p.PostalCode) = UPPER(d.PostalCode)
-        )
-        THEN 1
-        ELSE 0
-    END AS IsCustomer,
+    CAST(0 AS BIT) AS IsCustomer,
     LastName,
     FirstName,
     MiddleInitial,
