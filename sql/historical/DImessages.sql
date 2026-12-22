@@ -1,2 +1,2 @@
--- Messages are written by transformation steps through dbo.sp_LogMessage.
-EXEC dbo.sp_ReportRowCount 0;
+-- Alerts are written by transformations; snapshot validation counts last.
+:r /sql/validation/snapshot.sql

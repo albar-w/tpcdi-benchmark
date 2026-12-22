@@ -151,7 +151,7 @@ reject_bad_report() {
         echo "ERROR: Scale factor $scale produced no timing report." >&2
         exit 1
     }
-    if grep -Eq ',(stub|error)[[:space:]]*$' "$report"; then
+    if awk -F, '$7 == "stub" || $7 == "error" { bad = 1 } END { exit !bad }' "$report"; then
         echo "ERROR: Scale factor $scale produced a stub or failed benchmark report." >&2
         exit 1
     fi
@@ -214,6 +214,8 @@ for ((warmup=1; warmup<=WARMUPS; warmup++)); do
         mkdir -p "benchmark_results/runs/sf${scale}"
         cp "benchmark_results/sf${scale}.csv" \
             "benchmark_results/runs/sf${scale}/warmup-${warmup}.csv"
+        cp "benchmark_results/sf${scale}.audit.csv" \
+            "benchmark_results/runs/sf${scale}/warmup-${warmup}.audit.csv"
     done
 done
 
@@ -230,6 +232,8 @@ for ((run=1; run<=MEASURED_RUNS; run++)); do
         mkdir -p "benchmark_results/runs/sf${scale}"
         cp "benchmark_results/sf${scale}.csv" \
             "benchmark_results/runs/sf${scale}/run-${run}.csv"
+        cp "benchmark_results/sf${scale}.audit.csv" \
+            "benchmark_results/runs/sf${scale}/run-${run}.audit.csv"
     done
 done
 

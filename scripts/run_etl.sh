@@ -165,7 +165,7 @@ SQL
         printf "EXEC #FinishMetric 'transform', %s;\nCOMMIT TRANSACTION;\n" "$batch"
         printf "EXEC #FinishMetric 'batch', %s;\nGO\n" "$batch"
     done
-    printf "EXEC #FinishMetric 'run';\nEXEC #ExportMetrics %s;\nGO\n" "$scale"
+    printf "EXEC #FinishMetric 'run';\nGO\n:r /sql/validation/reconcile.sql\nGO\nEXEC #ExportMetrics %s;\nGO\n" "$scale"
 }
 
 shopt -s nullglob
@@ -174,24 +174,36 @@ report_name="sf$scale"
 [[ "$database" == "$default_database" ]] || report_name="$database"
 [[ "$batch_arg" == all ]] || report_name+="_batch$batch_arg"
 report="benchmark_results/$report_name.csv"
+audit_report="benchmark_results/$report_name.audit.csv"
 sql_input=$(mktemp)
 report_tmp=''
-trap 'rm -f -- "$sql_input" "$report_tmp"' EXIT
+audit_tmp=''
+trap 'rm -f -- "$sql_input" "$report_tmp" "$audit_tmp"' EXIT
 report_tmp=$(mktemp "$report.XXXXXX")
+audit_tmp=$(mktemp "$audit_report.XXXXXX")
 emit_run > "$sql_input"
 
 if ! bash scripts/sqlcmd.sh -d "$database" -h -1 -W -w 256 < "$sql_input" |
-    awk '
-        BEGIN { print "scale_factor,batch_id,phase,table_name,elapsed_ms,row_count,status" }
+    awk -v audit="$audit_tmp" '
+        BEGIN {
+            print "scale_factor,batch_id,phase,table_name,elapsed_ms,row_count,status,validation"
+            print "batch_id,table_name,attribute,expected,actual,result" > audit
+        }
+        /^TPCDI_AUDIT:/ { sub(/^TPCDI_AUDIT:/, ""); print > audit }
         /^TPCDI:/ { sub(/^TPCDI:/, ""); print; if ($0 ~ /,,run,/) complete = 1 }
         END { if (!complete) exit 1 }
     ' > "$report_tmp"; then
-    echo "ERROR: ETL failed; timing report was not updated." >&2
+    echo "ERROR: ETL failed; reports were not updated." >&2
     exit 1
 fi
 
 mv -f -- "$report_tmp" "$report"
+mv -f -- "$audit_tmp" "$audit_report"
 echo "Timing report: $report"
-if grep -q ',,run,.*,stub$' "$report"; then
+echo "Audit checks: $audit_report"
+if grep -q ',,run,.*,stub,' "$report"; then
     echo 'Scaffold run only: stubbed transformations did not load the warehouse.'
+fi
+if grep -q ',non_validated$' "$report"; then
+    echo "WARNING: Audit checks did not pass; timings were retained. See $audit_report." >&2
 fi

@@ -8,7 +8,8 @@ report="benchmark_results/${database}_batch1.csv"
 bash scripts/sqlcmd.sh -Q "CREATE DATABASE [$database]"
 cleanup() {
     bash scripts/sqlcmd.sh -d master -Q "DROP DATABASE [$database]"
-    rm -f -- "$report" "benchmark_results/${database}_batch3.csv"
+    rm -f -- "$report" "benchmark_results/${database}_batch1.audit.csv" \
+        "benchmark_results/${database}_batch3.csv" "benchmark_results/${database}_batch3.audit.csv"
 }
 trap cleanup EXIT
 
@@ -24,7 +25,30 @@ IF NOT EXISTS (SELECT 1 FROM dbo.stg_FINWIRE_CMP)
     OR NOT EXISTS (SELECT 1 FROM dbo.stg_FINWIRE_SEC)
     OR NOT EXISTS (SELECT 1 FROM dbo.stg_FINWIRE_FIN)
     THROW 50102, 'FINWIRE records were not split into all three layouts.', 1;
+IF NOT EXISTS (
+    SELECT 1 FROM dbo.DImessages
+    WHERE BatchID=1 AND MessageType='Validation' AND MessageText='DM_RECORDS'
+)
+    THROW 50106, 'Historical validation did not capture warehouse counts.', 1;
 EXEC dbo.sp_LogMessage @MessageText='incremental preservation check', @MessageType='Status', @BatchID=1;
+SQL
+
+bash scripts/sqlcmd.sh -d "$database" <<'SQL'
+SET NOCOUNT ON;
+:r /sql/benchmark.sql
+INSERT #Timing (BatchID, Phase, TableName, ElapsedUs)
+VALUES (1, 'table', 'FactMarketHistory', 100),
+       (1, 'table', 'FactHoldings', 100),
+       (1, 'batch', '', 100), (0, 'run', '', 100);
+INSERT #AuditChecks (BatchID, TableName, Attribute, Actual)
+SELECT BatchID, DataSet, Attribute, [Value] + CASE WHEN Attribute = 'DM_RECORDS' THEN 1 ELSE 0 END
+FROM dbo.Audit WHERE BatchID = 1 AND Attribute IN ('DM_RECORDS', 'HH_RECORDS');
+:r /sql/validation/reconcile.sql
+IF NOT EXISTS (SELECT 1 FROM #AuditChecks WHERE Attribute = 'DM_RECORDS' AND Result = 'mismatch')
+    OR EXISTS (SELECT 1 FROM #Timing WHERE
+        Validation <> CASE WHEN TableName = 'FactHoldings' THEN 'validated' ELSE 'non_validated' END
+        OR ElapsedUs <> 100 OR Status <> 'ok')
+    THROW 50107, 'A count mismatch should flag only the affected table, batch and run without changing timing.', 1;
 SQL
 
 diff -u \

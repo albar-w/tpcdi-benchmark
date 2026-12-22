@@ -59,12 +59,32 @@ def test_discovery_prefers_repeated_runs() -> None:
         run_dir.mkdir(parents=True)
         run_file = run_dir / "run-1.csv"
         run_file.write_text("scale_factor\n", encoding="utf-8")
+        (run_dir / "run-1.audit.csv").write_text("batch_id\n", encoding="utf-8")
         benchmarks = root / "benchmark_results"
         benchmarks.mkdir()
         legacy = benchmarks / "sf6.csv"
         legacy.write_text("legacy\n", encoding="utf-8")
 
         assert main.discover_runs(runs, 6, benchmarks) == [run_file]
+
+
+def test_validation_failure_keeps_timing_in_average(tmp_path: Path) -> None:
+    paths = []
+    for index, validation in enumerate(("validated", "non_validated", "")):
+        path = tmp_path / f"run-{index}.csv"
+        path.write_text(
+            "scale_factor,batch_id,phase,table_name,elapsed_ms,row_count,status,validation\n"
+            f"3,,run,,{100 + index * 10},,ok,{validation}\n",
+            encoding="utf-8",
+        )
+        paths.append(path)
+
+    assert main.write_averages(tmp_path, 3, paths[:1]) == "validated"
+    assert main.write_averages(tmp_path, 3, paths[::2]) == "not_checked"
+    assert main.write_averages(tmp_path, 3, paths) == "non_validated"
+    row, = main.read_csv(tmp_path / "sf3.csv")
+    assert row["validation"] == "non_validated"
+    assert float(row["elapsed_ms"]) == 110
 
 
 def tpcdi_inputs(e1: float, e2: float, e3: float) -> tuple[dict[str, float], dict[str, float]]:
@@ -103,3 +123,10 @@ def test_table_categories() -> None:
         "dim": ["DimCompany"],
         "other": ["DImessages", "Audit"],
     }
+
+
+def test_diagnostic_tables_are_excluded_from_comparisons(tmp_path: Path) -> None:
+    averages = {3: {"Batch 1 table Audit": 20, "Batch 1 table DImessages": 30, "Batch 1 table DimDate": 40}}
+    rows = main.build_increment_table([3], averages)
+    assert [row["metric"] for row in rows] == ["Batch 1 table DimDate"]
+    assert not main.plot_table_bars(tmp_path / "selected.png", [3], averages, ["Audit", "DImessages"], "Selected")

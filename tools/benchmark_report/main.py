@@ -20,7 +20,9 @@ HEADERS = [
     "elapsed_ms",
     "row_count",
     "status",
+    "validation",
 ]
+DIAGNOSTIC_TABLES = {"audit", "dimessages"}
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:
@@ -34,7 +36,7 @@ def read_csv(path: Path) -> list[dict[str, str]]:
 def discover_runs(runs_dir: Path, scale_factor: int, benchmarks_dir: Path) -> list[Path]:
     run_dir = runs_dir / f"sf{scale_factor}"
     if run_dir.is_dir():
-        run_files = sorted(run_dir.glob("run-*.csv"))
+        run_files = sorted(path for path in run_dir.glob("run-*.csv") if path.stem[4:].isdigit())
         if run_files:
             return run_files
     legacy = benchmarks_dir / f"sf{scale_factor}.csv"
@@ -95,11 +97,21 @@ def increment(elapsed: float | None, baseline: float | None) -> str:
     return f"{elapsed / baseline:.2f}x"
 
 
-def write_averages(averages_dir: Path, scale_factor: int, paths: list[Path]) -> None:
+def combined_validation(values: list[str], run_count: int) -> str:
+    if "non_validated" in values:
+        return "non_validated"
+    if run_count and len(values) == run_count and all(value == "validated" for value in values):
+        return "validated"
+    return "not_checked"
+
+
+def write_averages(averages_dir: Path, scale_factor: int, paths: list[Path]) -> str:
     averages_dir.mkdir(parents=True, exist_ok=True)
     averages: dict[str, list[float]] = defaultdict(list)
     rows_by_label: dict[str, dict[str, str]] = {}
+    validations: dict[str, list[str]] = defaultdict(list)
     for path in paths:
+        run_validations: dict[str, list[str]] = defaultdict(list)
         for row in read_csv(path):
             try:
                 elapsed = float(row["elapsed_ms"])
@@ -108,7 +120,11 @@ def write_averages(averages_dir: Path, scale_factor: int, paths: list[Path]) -> 
             label = metric_label(row)
             averages[label].append(elapsed)
             rows_by_label[label] = row
+            run_validations[label].append(row.get("validation", "not_checked"))
+        for label, values in run_validations.items():
+            validations[label].append(combined_validation(values, len(values)))
 
+    validation_by_label = {label: combined_validation(values, len(paths)) for label, values in validations.items()}
     output = averages_dir / f"sf{scale_factor}.csv"
     with output.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=HEADERS)
@@ -123,7 +139,9 @@ def write_averages(averages_dir: Path, scale_factor: int, paths: list[Path]) -> 
                 "elapsed_ms": f"{sum(values) / len(values):.3f}",
                 "row_count": row.get("row_count", ""),
                 "status": "ok",
+                "validation": validation_by_label[label],
             })
+    return validation_by_label.get("run", "not_checked")
 
 
 def plot_trends(output: Path, scale_factors: list[int], averages: dict[int, dict[str, float]]) -> None:
@@ -196,7 +214,8 @@ def plot_table_bars(
     available = [
         table
         for table in tables
-        if any(f"{TABLE_PREFIX}{table}" in source for source in averages.values())
+        if table.casefold() not in DIAGNOSTIC_TABLES
+        and any(f"{TABLE_PREFIX}{table}" in source for source in averages.values())
     ]
     if not available:
         return False
@@ -279,6 +298,7 @@ def format_metric(value: float | None) -> str:
 def build_tpcdi_table(
     scale_factors: list[int],
     metrics: dict[int, dict[str, float | None]],
+    validations: dict[int, str],
 ) -> list[dict[str, str]]:
     baseline = metrics[min(scale_factors)]
     rows = []
@@ -287,12 +307,13 @@ def build_tpcdi_table(
         row.update({column: format_metric(metrics[sf][column]) for column in TPCDI_COLUMNS})
         row["T_H_increment"] = increment(metrics[sf]["T_H"], baseline["T_H"])
         row["TPC-DI_RPS_increment"] = increment(metrics[sf]["TPC-DI_RPS"], baseline["TPC-DI_RPS"])
+        row["validation"] = validations[sf]
         rows.append(row)
     return rows
 
 
 def write_tpcdi_table(output_dir: Path, rows: list[dict[str, str]]) -> None:
-    fieldnames = ["scale_factor", *TPCDI_COLUMNS, "T_H_increment", "TPC-DI_RPS_increment"]
+    fieldnames = ["scale_factor", *TPCDI_COLUMNS, "T_H_increment", "TPC-DI_RPS_increment", "validation"]
     with (output_dir / "tpcdi_metrics.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
@@ -301,7 +322,8 @@ def write_tpcdi_table(output_dir: Path, rows: list[dict[str, str]]) -> None:
     with (output_dir / "tpcdi_metrics.md").open("w", encoding="utf-8") as handle:
         handle.write(
             "R = staged input records, E = batch elapsed seconds, T = rows/s. "
-            f"T_I uses max(E, {INCREMENTAL_MIN_SECONDS:.0f}); T_I*_raw = R/E (non-official).\n\n"
+            f"T_I uses max(E, {INCREMENTAL_MIN_SECONDS:.0f}); T_I*_raw = R/E (non-official). "
+            "Validation covers only implemented audit checks and does not filter timings.\n\n"
         )
         handle.write("| " + " | ".join(fieldnames) + " |\n")
         handle.write("| " + " | ".join(["---"] * len(fieldnames)) + " |\n")
@@ -362,7 +384,7 @@ def build_increment_table(
         if label == "run"
         or label.startswith("Batch ")
         and " batch" in label
-        or label.startswith("Batch 1 table ")
+        or (label.startswith(TABLE_PREFIX) and label[len(TABLE_PREFIX):].casefold() not in DIAGNOSTIC_TABLES)
     ]
     rows: list[dict[str, str]] = []
     for label in preferred:
@@ -429,12 +451,13 @@ def main() -> int:
 
     averages: dict[int, dict[str, float]] = {}
     metrics: dict[int, dict[str, float | None]] = {}
+    validations: dict[int, str] = {}
     for sf in scale_factors:
         paths = discover_runs(args.runs_dir, sf, args.benchmarks_dir)
         if not paths:
             print(f"ERROR: No benchmark CSV found for scale factor {sf}", file=sys.stderr)
             return 2
-        write_averages(args.averages_dir, sf, paths)
+        validations[sf] = write_averages(args.averages_dir, sf, paths)
         averages[sf] = average_runs(paths)
         metrics[sf] = tpcdi_metrics(averages[sf], average_row_counts(paths))
 
@@ -459,7 +482,7 @@ def main() -> int:
     rows = build_increment_table(scale_factors, averages)
     write_increment_table(args.output_dir, scale_factors, rows)
 
-    tpcdi_rows = build_tpcdi_table(scale_factors, metrics)
+    tpcdi_rows = build_tpcdi_table(scale_factors, metrics, validations)
     write_tpcdi_table(args.output_dir, tpcdi_rows)
     tpcdi_plot = args.output_dir / "tpcdi_throughput.png"
     plot_tpcdi(tpcdi_plot, scale_factors, metrics)
@@ -470,7 +493,7 @@ def main() -> int:
         print(row["metric"] + "," + ",".join(row[f"sf{sf}_increment"] for sf in scale_factors))
 
     print("\nTPC-DI metrics")
-    summary = ["scale_factor", "T_H", "T_I1", "T_I2", "T_I1_raw", "T_I2_raw", "TPC-DI_RPS", "TPC-DI_RPS_increment"]
+    summary = ["scale_factor", "T_H", "T_I1", "T_I2", "T_I1_raw", "T_I2_raw", "TPC-DI_RPS", "TPC-DI_RPS_increment", "validation"]
     print(",".join(summary))
     for row in tpcdi_rows:
         print(",".join(row[name] for name in summary))

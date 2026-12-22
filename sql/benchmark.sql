@@ -6,7 +6,17 @@ CREATE TABLE #Timing (
     StartedAt datetime2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
     ElapsedUs bigint NULL,
     RowsAffected bigint NULL,
-    Status varchar(4) NOT NULL DEFAULT 'ok'
+    Status varchar(4) NOT NULL DEFAULT 'ok',
+    Validation varchar(13) NOT NULL DEFAULT 'not_checked'
+);
+CREATE TABLE #AuditChecks (
+    BatchID int NOT NULL,
+    TableName sysname NOT NULL,
+    Attribute varchar(50) NOT NULL,
+    Actual bigint NOT NULL,
+    Expected bigint NULL,
+    Result varchar(20) NULL,
+    PRIMARY KEY (BatchID, TableName, Attribute)
 );
 GO
 CREATE PROCEDURE #StartMetric
@@ -48,7 +58,7 @@ GO
 CREATE PROCEDURE #ExportMetrics @ScaleFactor int
 AS
     SELECT CONCAT('TPCDI:', @ScaleFactor, ',', NULLIF(BatchID, 0), ',', Phase, ',', TableName, ',',
-                  CONVERT(decimal(19,3), ElapsedUs / 1000.0), ',', RowsAffected, ',', Status)
+                  CONVERT(decimal(19,3), ElapsedUs / 1000.0), ',', RowsAffected, ',', Status, ',', Validation)
     FROM #Timing
     ORDER BY MetricID;
 GO

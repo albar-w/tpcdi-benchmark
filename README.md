@@ -46,6 +46,11 @@ The tool writes:
   `tpcdi_throughput.png`
 - one averaged CSV under `benchmark_results/averages/`
 
+Audit and DImessages are omitted from table charts and increment rows, but their work remains part of batch elapsed time.
+The timing CSV's `validation` column is `validated` if all applicable implemented
+checks passed, `non_validated` if one or more failed (including missing or
+duplicate expectations), and `not_checked` if there is no validation evidence. An audit mismatch does not stop ETL or exclude a timing.
+
 The TPC-DI metrics use R = staged input records (`staging` row count) and
 E = batch elapsed seconds: `T_H = R_H / E_H`, `T_Ij = R_Ij / max(E_Ij, 1800)`,
 and `TPC-DI_RPS = floor(sqrt(T_H * min(T_I1, T_I2)))`. The non-official

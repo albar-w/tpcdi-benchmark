@@ -204,7 +204,7 @@ CREATE CLUSTERED INDEX IX_CustomerActions
 
 -- Record DImessages - I avoid calling the dbo.sp_LogMessage on purpose because calling it row per row is more complex
 
--- Invalid customer tier (1, 2, or 3)
+-- Invalid new customer tier (1, 2, or 3)
 INSERT INTO dbo.DImessages (
   MessageDateAndTime,
   BatchID,
@@ -221,9 +221,8 @@ SELECT
   'Alert',
   'C_ID = ' + CAST(CustomerID AS VARCHAR(20)) + ', C_TIER = ' + COALESCE(TierRaw, 'NULL')
 FROM #CustomerActions
-WHERE ActionType IN ('NEW', 'UPDCUST')
-  AND TierRaw IS NOT NULL
-  AND (TRY_CAST(TierRaw AS INT) IS NULL OR TRY_CAST(TierRaw AS INT) NOT IN (1, 2, 3));
+WHERE ActionType IN ('NEW')
+  AND (TierRaw IS NULL OR TRY_CAST(TierRaw AS INT) NOT IN (1, 2, 3));
 
 -- DOB out of range (< BatchDate - 100 years OR > BatchDate)
 INSERT INTO dbo.DImessages (
