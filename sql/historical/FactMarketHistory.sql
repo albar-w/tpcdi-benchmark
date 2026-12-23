@@ -1,7 +1,7 @@
 DECLARE @BatchID NUMERIC(5,0) =
     CAST(SESSION_CONTEXT(N'BatchID') AS NUMERIC(5,0));
 
--- Step 1: Prepare historical market records
+-- Prepare historical market records
 SELECT
     CAST(DM_S_SYMB AS CHAR(15)) AS Symbol,
     CONVERT(DATE, DM_DATE, 23) AS MarketDate,
@@ -16,7 +16,7 @@ FROM dbo.stg_DailyMarket_Historical;
 CREATE UNIQUE CLUSTERED INDEX IX_MarketInput
 ON #MarketInput (Symbol, MarketDate);
 
--- Step 2: Prepare historical prices
+-- Prepare historical prices
 SELECT
     Symbol,
     MarketDate,
@@ -25,7 +25,7 @@ SELECT
 INTO #MarketPrices
 FROM #MarketInput;
 
--- Step 3: Resolve historical dimension versions
+-- Resolve historical dimension versions
 SELECT
     m.Symbol,
     m.MarketDate,
@@ -60,7 +60,7 @@ LEFT JOIN dbo.DimCompany AS c
 LEFT JOIN dbo.DimDate AS d
     ON m.MarketDate = d.DateValue;
 
--- Step 4: Execute shared calculations
+-- Execute shared calculations
 :r /sql/common/FactMarketHistory_prepare.sql
 :r /sql/common/FactMarketHistory_rolling_historical.sql
 :r /sql/common/FactMarketHistory_calculations.sql

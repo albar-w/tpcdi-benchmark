@@ -7,7 +7,7 @@ ON #MarketPrices (Symbol, DayHigh, MarketDate);
 CREATE NONCLUSTERED INDEX IX_MarketLow
 ON #MarketPrices (Symbol, DayLow, MarketDate);
 
--- Step 2: Identify required company-quarter combinations
+-- Identify required company-quarter combinations
 ;WITH RequiredQuarters AS (
     SELECT DISTINCT
         CompanyID,
@@ -31,7 +31,7 @@ CompanyEPS AS (
         ON f.SK_CompanyID = c.SK_CompanyID
 )
 
--- Step 3: Calculate trailing quarterly earnings
+-- Calculate trailing quarterly earnings
 SELECT
     r.CompanyID,
     r.MarketQuarter,
@@ -54,7 +54,7 @@ GROUP BY
 CREATE UNIQUE CLUSTERED INDEX IX_QuarterEarnings
 ON #QuarterEarnings (CompanyID, MarketQuarter);
 
--- Step 4: Calculate market metrics and insert records
+-- Calculate market metrics and insert records
 INSERT INTO dbo.FactMarketHistory (
     SK_SecurityID,
     SK_CompanyID,
@@ -145,13 +145,13 @@ LEFT JOIN dbo.DimDate AS hd
 LEFT JOIN dbo.DimDate AS ld
     ON lo.MarketDate = ld.DateValue;
 
--- Step 5: Validate inserted row count
+-- Validate inserted row count
 SET @RowCount = ROWCOUNT_BIG();
 
 IF @RowCount <> @SourceCount
     THROW 50012, 'FactMarketHistory source and target row counts do not match.', 1;
 
--- Step 6: Log missing earnings alerts
+-- Log missing earnings alerts
 INSERT INTO dbo.DImessages (
     MessageDateAndTime,
     BatchID,
@@ -176,12 +176,12 @@ JOIN #QuarterEarnings AS e
 
 WHERE e.EarningsCount = 0;
 
--- Step 7: Clean up
+-- Clean up
 DROP TABLE #MarketRolling;
 DROP TABLE #QuarterEarnings;
 DROP TABLE #MarketResolved;
 DROP TABLE #MarketPrices;
 DROP TABLE #MarketInput;
 
--- Step 8: Report inserted fact records
+-- Report inserted fact records
 EXEC dbo.sp_ReportRowCount @RowCount = @RowCount;

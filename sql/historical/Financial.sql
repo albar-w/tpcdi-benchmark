@@ -4,7 +4,7 @@ DECLARE @SourceCount BIGINT;
 SELECT @SourceCount = COUNT_BIG(*)
 FROM dbo.stg_FINWIRE_FIN;
 
--- Step 1: Convert source data types
+-- Convert source data types
 ;WITH SourceData AS (
     SELECT
         CONVERT(DATE, LEFT(PTS, 8), 112) AS PublicationDate,
@@ -41,7 +41,7 @@ FROM dbo.stg_FINWIRE_FIN;
     FROM dbo.stg_FINWIRE_FIN
 )
 
--- Step 2: Resolve the historical company version
+-- Resolve the historical company version
 -- and insert the quarterly financial report
 INSERT INTO dbo.Financial (
     SK_CompanyID,
@@ -90,12 +90,12 @@ LEFT JOIN dbo.DimCompany AS c_name
     AND f.PublicationDate >= c_name.EffectiveDate
     AND f.PublicationDate < c_name.EndDate;
 
--- Step 3: Capture the inserted row count
+-- Capture the inserted row count
 SET @RowCount = @@ROWCOUNT;
 
 -- Each FIN record must resolve to exactly one company
 IF @RowCount <> @SourceCount
     THROW 50009, 'Financial source and target row counts do not match.', 1;
 
--- Step 4: Report inserted financial records
+-- Report inserted financial records
 EXEC dbo.sp_ReportRowCount @RowCount = @RowCount;

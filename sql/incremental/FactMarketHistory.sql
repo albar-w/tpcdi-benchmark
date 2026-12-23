@@ -4,7 +4,7 @@ DECLARE @BatchID NUMERIC(5,0) =
 DECLARE @MinDate DATE;
 DECLARE @MaxDate DATE;
 
--- Step 1: Prepare new market records
+-- Prepare new market records
 SELECT
     CAST(DM_S_SYMB AS CHAR(15)) AS Symbol,
     CONVERT(DATE, DM_DATE, 23) AS MarketDate,
@@ -24,7 +24,7 @@ SELECT
     @MaxDate = MAX(MarketDate)
 FROM #MarketInput;
 
--- Step 2: Prepare price history from new records
+-- Prepare price history from new records
 SELECT
     Symbol,
     MarketDate,
@@ -59,7 +59,7 @@ WHERE f.BatchID < @BatchID
       WHERE m.Symbol = s.Symbol
   );
 
--- Step 3: Resolve current dimension versions
+-- Resolve current dimension versions
 SELECT
     m.Symbol,
     m.MarketDate,
@@ -93,7 +93,7 @@ LEFT JOIN dbo.DimCompany AS c
 LEFT JOIN dbo.DimDate AS d
     ON m.MarketDate = d.DateValue;
 
--- Step 4: Execute shared calculations
+-- Execute shared calculations
 :r /sql/common/FactMarketHistory_prepare.sql
 :r /sql/common/FactMarketHistory_rolling_incremental.sql
 :r /sql/common/FactMarketHistory_calculations.sql

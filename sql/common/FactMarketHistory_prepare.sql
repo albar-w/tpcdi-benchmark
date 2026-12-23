@@ -7,7 +7,7 @@ DECLARE @RowCount BIGINT;
 SELECT @SourceCount = COUNT_BIG(*)
 FROM #MarketInput;
 
--- Step 1: Validate dimension lookups
+-- Validate dimension lookups
 IF EXISTS (
     SELECT 1
     FROM #MarketResolved

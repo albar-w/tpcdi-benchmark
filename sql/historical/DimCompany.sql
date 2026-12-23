@@ -20,7 +20,7 @@ VALUES
     ('CCC+', 1), ('CCC', 1), ('CCC-', 1),
     ('CC', 1), ('C', 1), ('D', 1);
 
--- Step 1: Convert source data types
+-- Convert source data types
 ;WITH SourceData AS (
     SELECT
         CAST(CIK AS NUMERIC(11,0)) AS CompanyID,
@@ -43,7 +43,7 @@ VALUES
     FROM dbo.stg_FINWIRE_CMP
 ),
 
--- Step 2: Rank records within each company and day
+-- Rank records within each company and day
 DailyRanked AS (
     SELECT *,
         ROW_NUMBER() OVER (
@@ -53,14 +53,14 @@ DailyRanked AS (
 FROM SourceData
 ),
 
--- Step 3: Keep the latest record per company per day
+-- Keep the latest record per company per day
 DailyRecords AS (
     SELECT *
     FROM DailyRanked
     WHERE DailyRank = 1
 )
 
--- Step 4: Materialize numbered records
+-- Materialize numbered records
 SELECT *,
     ROW_NUMBER() OVER (
         PARTITION BY CompanyID
@@ -72,7 +72,7 @@ FROM DailyRecords;
 CREATE UNIQUE CLUSTERED INDEX IX_CompanyNumbered
 ON #CompanyNumbered (CompanyID, VersionNumber);
 
--- Step 5: Keep only new or changed company records
+-- Keep only new or changed company records
 ;WITH ChangedRecords AS (
     SELECT CurrentRecord.*
     FROM #CompanyNumbered AS CurrentRecord
@@ -118,7 +118,7 @@ ON #CompanyNumbered (CompanyID, VersionNumber);
     )
 ),
 
--- Step 6: Calculate historical validity intervals
+-- Calculate historical validity intervals
 CompanyHistory AS (
     SELECT *,
         LEAD(
@@ -132,7 +132,7 @@ CompanyHistory AS (
     FROM ChangedRecords
 )
 
--- Step 7: Insert historical company versions
+-- Insert historical company versions
 INSERT INTO dbo.DimCompany (
     CompanyID,
     Status,
@@ -192,7 +192,7 @@ LEFT JOIN @ValidRatings AS r
 SET @RowCount = @@ROWCOUNT;
 DROP TABLE #CompanyNumbered;
 
--- Step 8: Log invalid S&P ratings
+-- Log invalid S&P ratings
 INSERT INTO dbo.DImessages (
     MessageDateAndTime,
     BatchID,
@@ -218,5 +218,5 @@ LEFT JOIN @ValidRatings AS r
     ON c.SPrating COLLATE Latin1_General_100_BIN2 = r.Rating
 WHERE r.Rating IS NULL;
 
--- Step 9: Report inserted dimension rows
+-- Report inserted dimension rows
 EXEC dbo.sp_ReportRowCount @RowCount = @RowCount;

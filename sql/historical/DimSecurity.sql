@@ -3,7 +3,7 @@ DECLARE @BatchID NUMERIC(5,0) =
 
 DECLARE @RowCount BIGINT;
 
--- Step 1: Convert source data types
+-- Convert source data types
 ;WITH SourceData AS (
     SELECT
         Symbol,
@@ -28,7 +28,7 @@ DECLARE @RowCount BIGINT;
     FROM dbo.stg_FINWIRE_SEC
 ),
 
--- Step 2: Rank records within each security and day
+-- Rank records within each security and day
 DailyRanked AS (
     SELECT *,
         ROW_NUMBER() OVER (
@@ -38,14 +38,14 @@ DailyRanked AS (
     FROM SourceData
 ),
 
--- Step 3: Keep the latest security record per day
+-- Keep the latest security record per day
 DailyRecords AS (
     SELECT *
     FROM DailyRanked
     WHERE DailyRank = 1
 )
 
--- Step 4: Resolve company identifiers
+-- Resolve company identifiers
 SELECT
     s.Symbol,
     s.Issue,
@@ -84,7 +84,7 @@ IF EXISTS (
 )
     THROW 50008, 'Missing or ambiguous DimSecurity company reference.', 1;
 
--- Step 5: Establish security validity intervals
+-- Establish security validity intervals
 ;WITH SecurityIntervals AS (
     SELECT *,
         LEAD(
@@ -98,7 +98,7 @@ IF EXISTS (
     FROM #SecurityDaily
 ),
 
--- Step 6: Intersect security intervals with company history
+-- Intersect security intervals with company history
 SecurityCompanyVersions AS (
     SELECT
         s.Symbol,
@@ -128,7 +128,7 @@ SecurityCompanyVersions AS (
         AND c.EffectiveDate < s.SecurityEndDate
 ),
 
--- Step 7: Number versions chronologically
+-- Number versions chronologically
 NumberedRecords AS (
     SELECT *,
         ROW_NUMBER() OVER (
@@ -138,7 +138,7 @@ NumberedRecords AS (
     FROM SecurityCompanyVersions
 ),
 
--- Step 8: Keep only new or changed security versions
+-- Keep only new or changed security versions
 ChangedRecords AS (
     SELECT CurrentRecord.*
     FROM NumberedRecords AS CurrentRecord
@@ -176,7 +176,7 @@ ChangedRecords AS (
        )
 ),
 
--- Step 9: Calculate final validity intervals
+-- Calculate final validity intervals
 SecurityHistory AS (
     SELECT *,
         LEAD(
@@ -190,7 +190,7 @@ SecurityHistory AS (
     FROM ChangedRecords
 )
 
--- Step 10: Insert historical security versions
+-- Insert historical security versions
 INSERT INTO dbo.DimSecurity (
     Symbol,
     Issue,
