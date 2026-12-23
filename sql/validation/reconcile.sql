@@ -1,5 +1,11 @@
 -- Compare all captured batches outside the measured interval.
 UPDATE c
+SET Expected = 0,
+    Result = CASE WHEN c.Actual = 0 THEN 'pass' ELSE 'mismatch' END
+FROM #AuditChecks AS c
+WHERE c.Attribute IN ('RI_ORPHANS', 'SCD_MULTIPLE_CURRENT', 'SCD_INVALID_INTERVAL');
+
+UPDATE c
 SET Expected = a.Expected,
     Result = CASE
         WHEN a.Matches = 0 THEN 'missing_expected'
@@ -13,7 +19,8 @@ CROSS APPLY (
     SELECT COUNT_BIG(*) AS Matches, MAX(Value) AS Expected
     FROM dbo.Audit
     WHERE BatchID = c.BatchID AND DataSet = c.TableName AND Attribute = c.Attribute AND [Date] IS NULL
-) AS a;
+) AS a
+WHERE c.Attribute NOT IN ('RI_ORPHANS', 'SCD_MULTIPLE_CURRENT', 'SCD_INVALID_INTERVAL');
 
 UPDATE t
 SET Validation = CASE WHEN checks.Failures = 0 THEN 'validated' ELSE 'non_validated' END
