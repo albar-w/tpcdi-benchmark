@@ -48,6 +48,8 @@ def metric_label(row: dict[str, str]) -> str:
     batch = row.get("batch_id", "").strip()
     phase = row.get("phase", "").strip()
     table = row.get("table_name", "").strip()
+    if phase == "staging_table":
+        return f"Batch {batch} staging table {table}"
     if phase == "table":
         return f"Batch {batch} table {table}"
     if batch:
@@ -369,6 +371,20 @@ def average_row_counts(paths: list[Path]) -> dict[str, float]:
     return {label: sum(items) / len(items) for label, items in values.items()}
 
 
+def read_staging_row_counts(counts_dir: Path, scale_factor: int) -> dict[str, float]:
+    values: dict[str, float] = {}
+    for path in sorted(counts_dir.glob(f"sf{scale_factor}_batch*.csv")):
+        for row in read_csv(path):
+            try:
+                batch = int(row["batch_id"])
+                table = row["table_name"].strip()
+                count = float(row["row_count"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            values[f"Batch {batch} staging table {table}"] = count
+    return values
+
+
 def tpcdi_metrics(elapsed: dict[str, float], row_counts: dict[str, float]) -> dict[str, float | None]:
     """TPC-DI throughput: R = staged input records, E = batch elapsed seconds."""
     metrics: dict[str, float | None] = {}
@@ -526,7 +542,10 @@ def write_increment_table(
     scale_factors: list[int],
     rows: list[dict[str, str]],
 ) -> None:
-    csv_path = output_dir / "increment_table.csv"
+    csv_path = output_dir / "etl_time_increment_table.csv"
+    legacy_csv = output_dir / "increment_table.csv"
+    legacy_csv.unlink(missing_ok=True)
+    (output_dir / "increment_table.md").unlink(missing_ok=True)
     fieldnames = ["metric"]
     for sf in scale_factors:
         fieldnames.extend([f"sf{sf}_seconds", f"sf{sf}_increment"])
@@ -535,20 +554,46 @@ def write_increment_table(
         writer.writeheader()
         writer.writerows(rows)
 
-    markdown_path = output_dir / "increment_table.md"
-    headers = ["Metric"] + [
-        item
-        for sf in scale_factors
-        for item in (f"sf{sf} seconds", f"sf{sf} increment")
-    ]
-    with markdown_path.open("w", encoding="utf-8") as handle:
-        handle.write("| " + " | ".join(headers) + " |\n")
-        handle.write("| " + " | ".join(["---"] * len(headers)) + " |\n")
-        for row in rows:
-            values = [row["metric"]]
-            for sf in scale_factors:
-                values.extend([row[f"sf{sf}_seconds"], row[f"sf{sf}_increment"]])
-            handle.write("| " + " | ".join(values) + " |\n")
+
+def build_size_increment_table(
+    scale_factors: list[int],
+    row_counts: dict[int, dict[str, float]],
+    label_filter,
+) -> list[dict[str, str]]:
+    baseline_sf = min(scale_factors)
+    all_labels: list[str] = []
+    seen: set[str] = set()
+    for sf in scale_factors:
+        for label in row_counts[sf]:
+            if label_filter(label) and label not in seen:
+                seen.add(label)
+                all_labels.append(label)
+
+    rows: list[dict[str, str]] = []
+    for label in all_labels:
+        baseline = row_counts[baseline_sf].get(label)
+        row: dict[str, str] = {"metric": label}
+        for sf in scale_factors:
+            count = row_counts[sf].get(label)
+            row[f"sf{sf}_rows"] = "" if count is None else str(int(count))
+            row[f"sf{sf}_increment"] = increment(count, baseline)
+        rows.append(row)
+    return rows
+
+
+def write_size_increment_table(
+    output_dir: Path,
+    filename: str,
+    scale_factors: list[int],
+    rows: list[dict[str, str]],
+) -> None:
+    fieldnames = ["metric"]
+    for sf in scale_factors:
+        fieldnames.extend([f"sf{sf}_rows", f"sf{sf}_increment"])
+    with (output_dir / filename).open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def parse_args() -> argparse.Namespace:
@@ -558,6 +603,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--runs-dir", type=Path, default=Path("benchmark_results/runs"))
     parser.add_argument("--output-dir", type=Path, default=Path("benchmark_results/plots"))
     parser.add_argument("--averages-dir", type=Path, default=Path("benchmark_results/averages"))
+    parser.add_argument(
+        "--staging-counts-dir",
+        type=Path,
+        default=Path("benchmark_results/staging"),
+    )
     parser.add_argument(
         "--tables",
         nargs="+",
@@ -574,6 +624,7 @@ def main() -> int:
 
     averages: dict[int, dict[str, float]] = {}
     metrics: dict[int, dict[str, float | None]] = {}
+    row_counts_by_sf: dict[int, dict[str, float]] = {}
     validations: dict[int, str] = {}
     for sf in scale_factors:
         paths = discover_runs(args.runs_dir, sf, args.benchmarks_dir)
@@ -582,7 +633,9 @@ def main() -> int:
             return 2
         validations[sf] = write_averages(args.averages_dir, sf, paths)
         averages[sf] = average_runs(paths)
-        metrics[sf] = tpcdi_metrics(averages[sf], average_row_counts(paths))
+        row_counts_by_sf[sf] = average_row_counts(paths)
+        row_counts_by_sf[sf].update(read_staging_row_counts(args.staging_counts_dir, sf))
+        metrics[sf] = tpcdi_metrics(averages[sf], row_counts_by_sf[sf])
 
     outputs = [args.output_dir / "scale_factor_trends.png"]
     plot_trends(outputs[0], scale_factors, averages)
@@ -604,6 +657,34 @@ def main() -> int:
 
     rows = build_increment_table(scale_factors, averages)
     write_increment_table(args.output_dir, scale_factors, rows)
+
+    input_rows = build_size_increment_table(
+        scale_factors,
+        row_counts_by_sf,
+        lambda label: " staging table " in label,
+    )
+    write_size_increment_table(
+        args.output_dir,
+        "input_size_increment_table.csv",
+        scale_factors,
+        input_rows,
+    )
+
+    output_rows = build_size_increment_table(
+        scale_factors,
+        row_counts_by_sf,
+        lambda label: (
+            " table " in label
+            and " staging table " not in label
+            and label.split(" table ", 1)[1].casefold() not in DIAGNOSTIC_TABLES
+        ),
+    )
+    write_size_increment_table(
+        args.output_dir,
+        "output_size_increment_table.csv",
+        scale_factors,
+        output_rows,
+    )
 
     tpcdi_rows = build_tpcdi_table(scale_factors, metrics, validations)
     write_tpcdi_table(args.output_dir, tpcdi_rows)
@@ -627,7 +708,9 @@ def main() -> int:
     print()
     for path in outputs:
         print(f"Plot: {path}")
-    print(f"Increment table: {args.output_dir / 'increment_table.csv'}")
+    print(f"ETL time increment table: {args.output_dir / 'etl_time_increment_table.csv'}")
+    print(f"Input size increment table: {args.output_dir / 'input_size_increment_table.csv'}")
+    print(f"Output size increment table: {args.output_dir / 'output_size_increment_table.csv'}")
     print(f"TPC-DI metrics: {args.output_dir / 'tpcdi_metrics.csv'}")
     return 0
 

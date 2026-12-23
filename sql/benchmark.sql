@@ -1,7 +1,7 @@
 CREATE TABLE #Timing (
     MetricID int IDENTITY PRIMARY KEY,
     BatchID int NOT NULL,
-    Phase varchar(12) NOT NULL,
+    Phase varchar(16) NOT NULL,
     TableName sysname NOT NULL,
     StartedAt datetime2(7) NOT NULL DEFAULT SYSUTCDATETIME(),
     ElapsedUs bigint NULL,
@@ -61,4 +61,16 @@ AS
                   CONVERT(decimal(19,3), ElapsedUs / 1000.0), ',', RowsAffected, ',', Status, ',', Validation)
     FROM #Timing
     ORDER BY MetricID;
+GO
+
+CREATE PROCEDURE #ExportStagingTableCounts @BatchID int
+AS
+    INSERT #Timing (BatchID, Phase, TableName, ElapsedUs, RowsAffected, Status, Validation)
+    SELECT @BatchID, 'staging_table', t.name, 0,
+           SUM(p.rows), 'ok', 'not_checked'
+    FROM sys.tables AS t
+    JOIN sys.partitions AS p
+      ON p.object_id = t.object_id AND p.index_id IN (0, 1)
+    WHERE t.schema_id = SCHEMA_ID('dbo') AND t.name LIKE 'stg[_]%'
+    GROUP BY t.name;
 GO

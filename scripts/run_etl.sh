@@ -150,6 +150,7 @@ SQL
         printf "EXEC #StartMetric 'batch', %s;\nBEGIN TRANSACTION;\n" "$batch"
         printf "EXEC #StartMetric 'staging', %s;\nEXEC #ClearStaging;\n" "$batch"
         emit_staging
+        printf "EXEC #ExportStagingTableCounts %s;\n" "$batch"
         printf "EXEC #SetBatchContext %s, %s;\n" "$scale" "$batch"
         printf "EXEC #FinishMetric 'staging', %s;\nEXEC #StartMetric 'transform', %s;\nGO\n" "$batch" "$batch"
         for wave in "${waves[@]}"; do

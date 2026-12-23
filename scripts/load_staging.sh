@@ -113,7 +113,7 @@ SQL
     cat <<'SQL'
 COMMIT TRANSACTION;
 GO
-SELECT t.name AS staging_table, SUM(p.rows) AS row_count
+SELECT CONCAT('TPCDI_STAGING:', t.name, ',', SUM(p.rows)) AS staging_table_row_count
 FROM sys.tables AS t
 JOIN sys.partitions AS p
     ON p.object_id = t.object_id AND p.index_id IN (0, 1)
@@ -126,8 +126,26 @@ SQL
 
 shopt -s nullglob
 sql_input=$(mktemp)
-trap 'rm -f -- "$sql_input"' EXIT
+counts_tmp=$(mktemp)
+trap 'rm -f -- "$sql_input" "$counts_tmp"' EXIT
 emit_script > "$sql_input"
 
-bash scripts/sqlcmd.sh -d "$database" -W < "$sql_input"
+bash scripts/sqlcmd.sh -d "$database" -h -1 -W -w 256 < "$sql_input" |
+      awk '/^TPCDI_STAGING:/ {
+          sub(/^TPCDI_STAGING:/, "")
+          print
+      }' > "$counts_tmp"
+
+if [[ -s "$counts_tmp" ]]; then
+      counts_dir="benchmark_results/staging"
+      mkdir -p "$counts_dir"
+      counts_file="$counts_dir/sf${scale}_batch${batch}.csv"
+      {
+          echo "batch_id,table_name,row_count"
+          awk -v batch="$batch" 'BEGIN { FS = "," } {
+              if (NF >= 2) print batch "," $1 "," $2
+          }' "$counts_tmp"
+      } > "$counts_file"
+      echo "Staging counts written to $counts_file."
+fi
 echo "Staging loaded from Batch$batch into $database."

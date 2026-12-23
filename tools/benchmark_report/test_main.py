@@ -154,3 +154,48 @@ def test_diagnostic_tables_are_excluded_from_comparisons(tmp_path: Path) -> None
     rows = main.build_increment_table([3], averages)
     assert [row["metric"] for row in rows] == ["Batch 1 table DimDate"]
     assert not main.plot_table_bars(tmp_path / "selected.png", [3], averages, ["Audit", "DImessages"], "Selected")
+
+
+def test_size_increment_table_uses_rows_relative_to_smallest_scale() -> None:
+    row_counts = {
+        3: {
+            "Batch 1 staging table stg_Trade": 100,
+            "Batch 1 table DimCustomer": 20,
+        },
+        6: {
+            "Batch 1 staging table stg_Trade": 250,
+            "Batch 1 table DimCustomer": 44,
+        },
+    }
+
+    input_rows = main.build_size_increment_table(
+        [3, 6],
+        row_counts,
+        lambda label: " staging table " in label,
+    )
+    output_rows = main.build_size_increment_table(
+        [3, 6],
+        row_counts,
+        lambda label: " table " in label and " staging table " not in label,
+    )
+
+    assert input_rows[0]["sf3_rows"] == "100"
+    assert input_rows[0]["sf6_rows"] == "250"
+    assert input_rows[0]["sf6_increment"] == "2.50x"
+    assert output_rows[0]["sf6_rows"] == "44"
+    assert output_rows[0]["sf6_increment"] == "2.20x"
+
+
+def test_read_staging_row_counts(tmp_path: Path) -> None:
+    counts_path = tmp_path / "sf6_batch1.csv"
+    counts_path.write_text(
+        "batch_id,table_name,row_count\n"
+        "1,stg_Prospect,29964\n"
+        "1,stg_DailyMarket,1000\n",
+        encoding="utf-8",
+    )
+
+    counts = main.read_staging_row_counts(tmp_path, 6)
+
+    assert counts["Batch 1 staging table stg_Prospect"] == 29964
+    assert counts["Batch 1 staging table stg_DailyMarket"] == 1000
